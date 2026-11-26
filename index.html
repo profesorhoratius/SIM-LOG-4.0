@@ -1,0 +1,2498 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador Operativo CEDI 4.0 (SIM-LOG)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0b1120;
+            color: #e2e8f0;
+            overflow-x: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border-radius: 0.75rem;
+        }
+        /* Scrollbar estilizada para el log de eventos */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.6);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(71, 85, 105, 0.8);
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+
+    <!-- Encabezado Superior -->
+    <header class="bg-slate-900/90 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 font-extrabold text-sm">
+                4.0
+            </div>
+            <div>
+                <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white">
+                    SIM-LOG 4.0 <span class="text-cyan-400 font-semibold text-sm">• Centro de Distribución Operable</span>
+                </h1>
+                <p class="text-xs text-slate-400">Consola de Operación Estudiantil WMS / WCS • Flujo Inbound, AMR Goods-to-Person &amp; Pick-to-Light</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+            <button id="btnTogglePause" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 transition cursor-pointer">
+                ⏸ Pausar
+            </button>
+            <button id="btnResetSim" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 transition cursor-pointer">
+                🔄 Reiniciar Turno
+            </button>
+            <button id="btnOpenHelp" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold shadow transition cursor-pointer">
+                ❓ ¿Cómo funciona?
+            </button>
+        </div>
+    </header>
+
+    <!-- Barra de Guía Paso a Paso en Vivo -->
+    <div id="guideBanner" class="bg-cyan-950/50 border-b border-cyan-800/50 px-4 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm transition-colors">
+        <div class="flex items-center gap-2">
+            <span id="guideDot" class="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0"></span>
+            <span id="guideLabel" class="font-bold text-cyan-300 shrink-0">GUÍA OPERATIVA:</span>
+            <span id="guideText" class="text-slate-200">Inyecte cajas con "+ Caja Stock" o "+ Cross-Dock", y luego presione "Lanzar Ola de Picking".</span>
+        </div>
+        <span id="simClock" class="font-mono text-xs bg-slate-900 px-2.5 py-1 rounded border border-slate-700 text-cyan-300 shrink-0">08:00:00</span>
+    </div>
+
+    <!-- Contenido Principal: Canvas Izquierda / Consola Operativa Derecha -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 max-w-[1600px] w-full mx-auto">
+
+        <!-- Columna Izquierda: Planta Logística (Canvas) -->
+        <section class="lg:col-span-8 flex flex-col gap-3">
+            <!-- KPIs en Vivo -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5">
+                    <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Stock AS/RS</div>
+                    <div id="kpiStock" class="text-xl font-extrabold text-cyan-400 mt-0.5">12 <span class="text-xs font-normal text-slate-400">/ 24 celdas</span></div>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5">
+                    <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Pedidos Completados</div>
+                    <div id="kpiOrders" class="text-xl font-extrabold text-emerald-400 mt-0.5">0</div>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5">
+                    <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Pallets Cobot</div>
+                    <div id="kpiPallets" class="text-xl font-extrabold text-indigo-400 mt-0.5">0</div>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5">
+                    <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Eficiencia (OEE)</div>
+                    <div id="kpiEfficiency" class="text-xl font-extrabold text-amber-400 mt-0.5">100%</div>
+                </div>
+            </div>
+
+            <!-- Contenedor del Canvas con Tooltip Flotante -->
+            <div class="relative flex-1 min-h-[480px] sm:min-h-[540px] w-full bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+                <canvas id="simCanvas"></canvas>
+
+                <!-- Tooltip al pasar el cursor sobre estaciones o AMRs -->
+                <div id="canvasTooltip" class="hidden pointer-events-none absolute z-20 max-w-xs bg-slate-950/95 border border-cyan-500/50 text-slate-100 rounded-lg p-2.5 shadow-2xl text-xs">
+                    <div id="tooltipTitle" class="font-bold text-cyan-300 mb-0.5"></div>
+                    <div id="tooltipBody" class="text-slate-300 leading-relaxed"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Columna Derecha: Estación de Control del Estudiante -->
+        <aside class="lg:col-span-4 flex flex-col gap-3">
+
+            <!-- 1. Inbound & Cross-Docking -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider text-cyan-400">1. Recepción &amp; Inducción (Inbound)</h2>
+                    <span id="inboundBadge" class="text-[11px] text-slate-400">Muelle 01 • Activo</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button id="btnAddStock" class="px-3 py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs transition shadow cursor-pointer">
+                        + Caja Stock (AS/RS)
+                    </button>
+                    <button id="btnAddCrossDock" class="px-3 py-2.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-bold text-xs transition shadow cursor-pointer">
+                        + Cross-Dock (Directo)
+                    </button>
+                </div>
+            </div>
+
+            <!-- 2. Picking & AMR Goods-to-Person -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">2. Ola Picking &amp; Pick-to-Light</h2>
+                    <span id="amrCountBadge" class="text-[11px] font-semibold text-emerald-300">2/2 disponibles</span>
+                </div>
+
+                <button id="btnLaunchWave" class="w-full mb-2.5 px-3 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition shadow cursor-pointer">
+                    🚀 Lanzar Ola de Picking (Despachar AMR)
+                </button>
+
+                <!-- Panel Interactivo Pick-to-Light -->
+                <div id="ptlPanel" class="p-2.5 rounded-lg bg-slate-800/90 border border-slate-700 transition-all">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="relative flex h-3.5 w-3.5 shrink-0">
+                                <span id="ptlPing" class="hidden absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75 animate-ping"></span>
+                                <span id="ptlBulb" class="relative inline-flex rounded-full h-3.5 w-3.5 bg-slate-600 border border-slate-500"></span>
+                            </span>
+                            <span id="ptlStatus" class="text-xs font-semibold text-slate-400">Pick-to-Light en espera</span>
+                        </div>
+                        <button id="btnConfirmPick" disabled class="px-3 py-2 rounded-lg bg-slate-700 text-slate-400 font-bold text-xs cursor-not-allowed whitespace-nowrap">
+                            Confirmar Luz
+                        </button>
+                    </div>
+                    <div id="ptlDisplay" class="hidden mt-2 pt-2 border-t border-amber-500/30 flex items-center justify-between text-xs">
+                        <span id="ptlSku" class="font-mono text-amber-200 font-semibold"></span>
+                        <span id="ptlQty" class="font-extrabold text-amber-300 bg-amber-500/20 px-2 py-0.5 rounded"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. Control WCS, Flota AMR y Contingencias -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+                <div class="flex items-center justify-between mb-2 gap-2">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider text-amber-400">3. Torre de Control WCS &amp; Flota</h2>
+                    <span id="safetyBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300">
+                        🛡️ Anticolisión: 0 paradas
+                    </span>
+                </div>
+
+                <!-- Control de Velocidad de Simulación -->
+                <div class="mb-3">
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-slate-300 font-medium">Velocidad Operativa</span>
+                        <span id="speedLabel" class="font-mono text-cyan-300 font-bold">1.0x</span>
+                    </div>
+                    <input id="speedSlider" type="range" min="0.5" max="2.5" step="0.25" value="1.0" class="w-full accent-cyan-400 cursor-pointer">
+                </div>
+
+                <!-- Acciones de Flota AMR con telemetría en vivo -->
+                <div class="grid grid-cols-2 gap-2 mb-2">
+                    <button id="btnChargeAMR1" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer">
+                        🔋 AMR-01 (96%)
+                    </button>
+                    <button id="btnChargeAMR2" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer">
+                        🔋 AMR-02 (88%)
+                    </button>
+                </div>
+
+                <!-- Contingencia -->
+                <button id="btnContingency" class="w-full px-3 py-2 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/50 text-rose-200 font-bold text-xs transition cursor-pointer">
+                    ⚠️ Inyectar Contingencia (Atasco Cinta)
+                </button>
+            </div>
+
+            <!-- 4. Log de Eventos WMS/WCS -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex-1 flex flex-col min-h-[165px]">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-300">Registro de Eventos (WMS / WCS)</h2>
+                    <span class="text-[10px] text-slate-500 font-mono">HORA TURNO</span>
+                </div>
+                <div id="eventLog" class="flex-1 overflow-y-auto space-y-1.5 text-xs font-mono pr-1 max-h-[210px]"></div>
+            </div>
+
+        </aside>
+    </main>
+
+    <!-- Modal de Ayuda: ¿Cómo funciona? -->
+    <div id="helpModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 class="text-lg font-extrabold text-white">¿Cómo operar el Simulador CEDI 4.0?</h3>
+                <button id="btnCloseHelp" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer">
+                    ✕ Cerrar
+                </button>
+            </div>
+
+            <div class="space-y-3 text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <div class="p-3 rounded-xl bg-slate-800/70 border border-slate-700/70">
+                    <div class="font-bold text-cyan-300 mb-1">1. Recepción (Inbound) y Cross-Docking Elevado</div>
+                    <p>Presiona <strong>+ Caja Stock</strong> para enviar mercadería por el transportador principal hacia el almacén automático (<strong>AS/RS</strong>), o <strong>+ Cross-Dock</strong> para desviarla en el sensor óptico por la cinta elevada directa hacia el brazo robótico (<strong>Cobot</strong>) sin ocupar celdas de stock.</p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-slate-800/70 border border-slate-700/70">
+                    <div class="font-bold text-emerald-300 mb-1">2. Robots AMR, Circuito Unidireccional y Anticolisión WCS</div>
+                    <p>Al presionar <strong>Lanzar Ola de Picking</strong>, un robot <strong>AMR</strong> sale por el corredor de salida (↑) hacia el AS/RS, recoge un contenedor (<em>Tote</em>) y circula en sentido antihorario hacia <strong>Pick-to-Light</strong>. Tanto la <strong>Zona Disponible</strong> como la <strong>Bahía de Carga</strong> operan en modo <em>drive-through</em> (entrada por el carril Oeste ↓ y salida por el carril Este ↑), eliminando cruces frontales. Además, un sistema de <strong>semáforos WCS en los 3 cruces</strong> y el <strong>freno LiDAR predictivo</strong> detienen automáticamente cualquier robot antes de una posible colisión.</p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-slate-800/70 border border-slate-700/70">
+                    <div class="font-bold text-amber-300 mb-1">3. Estación Pick-to-Light ("Confirmar Luz")</div>
+                    <p>Cuando el AMR llega al puesto de picking, se enciende la baliza y el visor indica ubicación, SKU y cantidad a extraer. Al pulsar <strong>Confirmar Luz</strong>, registras la extracción en el WMS y envías el robot al <strong>Cobot paletizador</strong> (cada 3 cajas se consolida y despacha 1 pallet completo a Outbound).</p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-slate-800/70 border border-slate-700/70">
+                    <div class="font-bold text-rose-300 mb-1">4. Contingencias, Batería y Eficiencia (OEE)</div>
+                    <p>Puedes inyectar un atasco en el transportador para evaluar la respuesta operativa (el tiempo detenido impacta en el OEE). Si ordenas cargar un AMR mientras transporta un pedido, el WCS programa la recarga automática apenas entregue su carga en el Cobot, evitando pérdidas de inventario.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * SIM-LOG 4.0 (v2.0) - Motor de Simulación Logística en HTML5 Canvas
+         * Arquitectura corregida:
+         * - Física independiente de la tasa de refresco (delta-time normalizado)
+         * - Renderizado HiDPI (devicePixelRatio) sin fuentes inválidas
+         * - Layout libre de solapamientos: Zona Conveyors arriba (0..0.27) y Zona AMR dedicada abajo (0.29..0.96)
+         * - Cross-Docking elevado que rodea el AS/RS desde el desviador óptico hasta el Cobot
+         * - Control de tráfico AMR anti-deadlock con dársenas rebajadas y LiDAR direccional
+         * - Integridad estricta de inventario (stock reservado en tránsito y recarga diferida con carga)
+         * - Cálculo realista de Eficiencia Operativa (OEE) basado en tiempo útil vs. paradas y demoras
+         */
+        (function () {
+            'use strict';
+
+            // Referencias del DOM
+            const canvas = document.getElementById('simCanvas');
+            const ctx = canvas.getContext('2d');
+            const tooltip = document.getElementById('canvasTooltip');
+            const tooltipTitle = document.getElementById('tooltipTitle');
+            const tooltipBody = document.getElementById('tooltipBody');
+
+            const elGuideBanner = document.getElementById('guideBanner');
+            const elGuideDot = document.getElementById('guideDot');
+            const elGuideLabel = document.getElementById('guideLabel');
+            const elGuideText = document.getElementById('guideText');
+            const elSimClock = document.getElementById('simClock');
+            const elKpiStock = document.getElementById('kpiStock');
+            const elKpiOrders = document.getElementById('kpiOrders');
+            const elKpiPallets = document.getElementById('kpiPallets');
+            const elKpiEfficiency = document.getElementById('kpiEfficiency');
+            const elEventLog = document.getElementById('eventLog');
+            const elAmrCountBadge = document.getElementById('amrCountBadge');
+            const elInboundBadge = document.getElementById('inboundBadge');
+            const elSafetyBadge = document.getElementById('safetyBadge');
+
+            const elPtlPanel = document.getElementById('ptlPanel');
+            const elPtlPing = document.getElementById('ptlPing');
+            const elPtlBulb = document.getElementById('ptlBulb');
+            const elPtlStatus = document.getElementById('ptlStatus');
+            const elPtlSku = document.getElementById('ptlSku');
+            const elPtlQty = document.getElementById('ptlQty');
+            const elPtlDisplay = document.getElementById('ptlDisplay');
+            const btnConfirmPick = document.getElementById('btnConfirmPick');
+            const btnContingency = document.getElementById('btnContingency');
+            const btnChargeAMR1 = document.getElementById('btnChargeAMR1');
+            const btnChargeAMR2 = document.getElementById('btnChargeAMR2');
+
+            const speedSlider = document.getElementById('speedSlider');
+            const speedLabel = document.getElementById('speedLabel');
+            const helpModal = document.getElementById('helpModal');
+
+            // Geometría normalizada compartida (fuente única de verdad para física, dibujo y tooltips)
+            // Todos los carriles AMR son estrictamente UNIDIRECCIONALES y las bahías son Drive-Through (entrada Oeste ↓, salida Este ↑)
+            const LAYOUT = {
+                conveyorY: 0.165,
+                conveyorStartX: 0.12,
+                conveyorEndX: 0.38,
+                diverterX: 0.24,
+                crossDockTopY: 0.052,
+                crossDockDropX: 0.87,
+                crossDockEndY: 0.34,
+
+                // Circuito principal AMR (sentido antihorario)
+                ringTopY: 0.375,    // Carril superior: SIEMPRE Oeste (←)
+                ringBottomY: 0.71,  // Carril inferior: SIEMPRE Este (→)
+                ringLeftX: 0.305,   // Carril izquierdo: SIEMPRE Sur (↓)
+                ringRightX: 0.72,   // Carril derecho: SIEMPRE Norte (↑)
+
+                // Corredores de servicio Drive-Through (separados para evitar choques frontales)
+                serviceInX: 0.045,  // Ingreso a Plazas y Carga: SIEMPRE Sur (↓)
+                bayCenterX: 0.135,  // Centro de Plazas Disponibles y Cargadores
+                serviceOutX: 0.225, // Salida de Plazas y Carga: SIEMPRE Norte (↑)
+                launchY: 0.455,     // Carril de lanzamiento hacia AS/RS: SIEMPRE Este (→)
+
+                // Estaciones y dársenas
+                asrsDock: { x: 0.53, y: 0.29 },
+                ptlDock: { x: 0.595, y: 0.71 },
+                cobotDock: { x: 0.72, y: 0.50 }
+            };
+
+            const HOME_SLOTS = [
+                { id: 'PLAZA-1', x: LAYOUT.bayCenterX, y: 0.455 },
+                { id: 'PLAZA-2', x: LAYOUT.bayCenterX, y: 0.57 }
+            ];
+
+            const CHARGE_SLOTS = [
+                { id: 'CARGA-1', x: LAYOUT.bayCenterX, y: 0.745 },
+                { id: 'CARGA-2', x: LAYOUT.bayCenterX, y: 0.865 }
+            ];
+
+            // Intersecciones controladas por semáforo exclusivo WCS (solo 1 AMR a la vez por cruce)
+            const INTERSECTION_DEFS = [
+                { id: 'INT-SERV',  label: 'Cruce Servicio', x: LAYOUT.serviceOutX, y: LAYOUT.ringTopY, lockRadius: 0.056, approachRadius: 0.095 },
+                { id: 'INT-WEST',  label: 'Cruce Oeste',    x: LAYOUT.ringLeftX,   y: LAYOUT.launchY,  lockRadius: 0.056, approachRadius: 0.095 },
+                { id: 'INT-NORTH', label: 'Cruce AS/RS',    x: LAYOUT.asrsDock.x,  y: LAYOUT.ringTopY, lockRadius: 0.056, approachRadius: 0.095 }
+            ];
+
+            // Zonas interactivas sincronizadas con el renderizado para Tooltips
+            const zones = [
+                {
+                    id: 'inbound',
+                    x: 0.02, y: 0.095, w: 0.10, h: 0.14,
+                    title: 'Muelle Inbound & Inducción',
+                    desc: 'Recepción de mercadería. Las cajas avanzan al desviador óptico hacia el AS/RS o la cinta elevada Cross-Dock.'
+                },
+                {
+                    id: 'asrs',
+                    x: 0.38, y: 0.09, w: 0.30, h: 0.15,
+                    title: 'Almacén Automático (AS/RS)',
+                    desc: 'Estantería de 24 celdas con transelevador automático que almacena cajas y entrega contenedores (Totes) a los AMR.'
+                },
+                {
+                    id: 'home',
+                    x: 0.08, y: 0.405, w: 0.11, h: 0.22,
+                    title: 'Zona Disponible (Drive-Through)',
+                    desc: 'Estacionamiento con 2 plazas independientes. Ingreso exclusivo por carril Oeste (↓) y salida por carril Este (↑).'
+                },
+                {
+                    id: 'asrsWait',
+                    x: 0.365, y: 0.525, w: 0.13, h: 0.095,
+                    title: 'Bahía Espera AS/RS',
+                    desc: 'Apartadero interno fuera del circuito donde espera un AMR si otro está ocupando la dársena del AS/RS.'
+                },
+                {
+                    id: 'ptlWait',
+                    x: 0.33, y: 0.775, w: 0.13, h: 0.125,
+                    title: 'Bahía Espera Pick-to-Light',
+                    desc: 'Bahía lateral fuera del carril inferior donde aguarda un segundo AMR mientras el puesto Pick-to-Light está ocupado.'
+                },
+                {
+                    id: 'ptl',
+                    x: 0.485, y: 0.775, w: 0.22, h: 0.165,
+                    title: 'Estación Pick-to-Light',
+                    desc: 'Puesto asistido por señal luminosa donde el operador confirma la extracción de unidades del Tote.'
+                },
+                {
+                    id: 'cobot',
+                    x: 0.78, y: 0.34, w: 0.19, h: 0.31,
+                    title: 'Cobot Paletizador',
+                    desc: 'Brazo colaborativo que recibe pedidos de Picking y Cross-Docking y arma pallets de 3 unidades.'
+                },
+                {
+                    id: 'outbound',
+                    x: 0.78, y: 0.74, w: 0.19, h: 0.18,
+                    title: 'Muelle Outbound (Despacho)',
+                    desc: 'Camión de expedición donde se cargan automáticamente los pallets completados por el Cobot.'
+                },
+                {
+                    id: 'charge',
+                    x: 0.08, y: 0.685, w: 0.11, h: 0.24,
+                    title: 'Bahía de Carga AMR (Drive-Through)',
+                    desc: 'Cargadores independientes CARGA-1 y CARGA-2 con entrada Oeste (↓) y salida Este (↑) para evitar cruces entre robots.'
+                }
+            ];
+
+            // Estado global de la simulación
+            const state = {
+                paused: false,
+                speed: 1.0,
+                secondsElapsed: 8 * 3600, // 08:00:00
+                activeSimSeconds: 0,
+                downtimeSeconds: 0,
+                ptlWaitSeconds: 0,
+                stockCount: 12,
+                maxStock: 24,
+                ordersCompleted: 0,
+                palletsCompleted: 0,
+                safetyStops: 0,
+                jammed: false,
+                boxes: [],
+                amrs: [],
+                intersections: [],
+                particles: [],
+                waitingPickAMR: null,
+                cobotBoxes: 0,
+                cobotAngle: -0.5,
+                cobotTargetAngle: -0.5,
+                cobotFlash: 0,
+                asrsCraneX: 0.53,
+                asrsCraneTargetX: 0.53,
+                flowPhase: 0,
+                orderCounter: 101,
+                viewWidth: 800,
+                viewHeight: 500
+            };
+
+            const skus = ['SKU-A102', 'SKU-B209', 'SKU-C315', 'SKU-D408', 'SKU-E512'];
+            const bins = ['Rack A-01', 'Rack A-04', 'Rack B-02', 'Rack C-03', 'Rack D-05'];
+
+            // Prioridad determinística de paso en incorporaciones (evita interbloqueos mutuos)
+            const STATE_PRIORITY = {
+                TO_COBOT: 5,
+                TO_PTL: 4,
+                TO_ASRS: 3,
+                TO_CHARGE: 2,
+                RETURN_HOME: 2,
+                QUEUED_PTL: 1,
+                QUEUED_ASRS: 1
+            };
+
+            // Formatear reloj simulado HH:MM:SS
+            function formatSimClock(totalSec) {
+                const hh = String(Math.floor(totalSec / 3600) % 24).padStart(2, '0');
+                const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+                const ss = String(Math.floor(totalSec % 60)).padStart(2, '0');
+                return `${hh}:${mm}:${ss}`;
+            }
+
+            // Registrar evento en el log WMS/WCS sincronizado al reloj del turno (con límite de nodos)
+            function logEvent(msg, type = 'info') {
+                try {
+                    const colorMap = {
+                        wms: 'text-cyan-300',
+                        info: 'text-slate-300',
+                        warn: 'text-amber-300',
+                        success: 'text-emerald-300',
+                        error: 'text-rose-400 font-bold'
+                    };
+                    const ts = formatSimClock(state.secondsElapsed);
+                    const row = document.createElement('div');
+                    row.className = `${colorMap[type] || 'text-slate-300'} leading-snug`;
+                    row.textContent = `[${ts}] ${msg}`;
+                    elEventLog.prepend(row);
+                    while (elEventLog.children.length > 65) {
+                        elEventLog.removeChild(elEventLog.lastElementChild);
+                    }
+                } catch (e) {
+                    // Evita fallos si el panel de log no está montado
+                }
+            }
+
+            // Generar partículas visuales en coordenadas normalizadas (resistente a resize)
+            function spawnParticles(nx, ny, color) {
+                for (let i = 0; i < 12; i++) {
+                    const angle = (Math.PI * 2 * i) / 12 + Math.random() * 0.2;
+                    const speed = 0.08 + Math.random() * 0.14;
+                    state.particles.push({
+                        nx,
+                        ny,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        life: 0.45,
+                        maxLife: 0.45,
+                        color
+                    });
+                }
+            }
+
+            // Inicializar semáforos de intersección WCS
+            function initIntersections() {
+                state.intersections = INTERSECTION_DEFS.map(def => ({
+                    ...def,
+                    ownerId: null
+                }));
+            }
+
+            // Inicializar flota de robots móviles autónomos (AMRs)
+            function initAMRs() {
+                state.amrs = [
+                    {
+                        id: 'AMR-01',
+                        x: HOME_SLOTS[0].x,
+                        y: HOME_SLOTS[0].y,
+                        heading: 0,
+                        assignedSlot: HOME_SLOTS[0],
+                        chargeSlot: CHARGE_SLOTS[0],
+                        chargePos: { x: CHARGE_SLOTS[0].x, y: CHARGE_SLOTS[0].y },
+                        asrsWaitPos: { x: 0.395, y: 0.575 },
+                        ptlWaitPos: { x: 0.36, y: 0.84 },
+                        state: 'IDLE',
+                        waypoints: [],
+                        hasCargo: false,
+                        cargoId: null,
+                        pickTask: null,
+                        loadTimer: 0,
+                        yielded: false,
+                        stopReason: null,
+                        stopDetail: '',
+                        yieldTimer: 0,
+                        lastStopLogTime: -10,
+                        chargePending: false,
+                        battery: 96,
+                        color: '#10b981',
+                        routeColor: '#10b981'
+                    },
+                    {
+                        id: 'AMR-02',
+                        x: HOME_SLOTS[1].x,
+                        y: HOME_SLOTS[1].y,
+                        heading: 0,
+                        assignedSlot: HOME_SLOTS[1],
+                        chargeSlot: CHARGE_SLOTS[1],
+                        chargePos: { x: CHARGE_SLOTS[1].x, y: CHARGE_SLOTS[1].y },
+                        asrsWaitPos: { x: 0.465, y: 0.575 },
+                        ptlWaitPos: { x: 0.43, y: 0.84 },
+                        state: 'IDLE',
+                        waypoints: [],
+                        hasCargo: false,
+                        cargoId: null,
+                        pickTask: null,
+                        loadTimer: 0,
+                        yielded: false,
+                        stopReason: null,
+                        stopDetail: '',
+                        yieldTimer: 0,
+                        lastStopLogTime: -10,
+                        chargePending: false,
+                        battery: 88,
+                        color: '#34d399',
+                        routeColor: '#38bdf8'
+                    }
+                ];
+            }
+
+            // Contar cajas de stock en tránsito en el transportador (para respetar capacidad AS/RS)
+            function getInTransitStockCount() {
+                return state.boxes.filter(b => b.type === 'STOCK').length;
+            }
+
+            // Verificar si la dársena del AS/RS o su acceso inmediato están ocupados por otro AMR
+            function isASRSBusy(currentAMR) {
+                return state.amrs.some(other => {
+                    if (other.id === currentAMR.id) return false;
+                    if (other.state === 'TO_ASRS' || other.state === 'LOADING_ASRS') return true;
+                    // Recién salido del AS/RS y todavía despejando el tramo superior cercano
+                    if (other.state === 'TO_PTL' && other.y <= 0.40 && other.x > 0.43) return true;
+                    return false;
+                });
+            }
+
+            // Verificar si el puesto Pick-to-Light está ocupado o reservado por otro AMR
+            function isPTLOccupied(currentAMR) {
+                return state.amrs.some(other => {
+                    if (other.id === currentAMR.id) return false;
+                    if (other.state === 'WAITING_PICK') return true;
+                    // Recién despachado al Cobot pero todavía despejando el puesto PTL
+                    if (other.state === 'TO_COBOT' && other.y > 0.65 && other.x < 0.69) return true;
+                    // Ya comprometido entrando al puesto PTL
+                    if (other.state === 'TO_PTL' && other.y >= 0.68 && other.x > 0.42) return true;
+                    return false;
+                });
+            }
+
+            // Seleccionar plaza libre en Zona Disponible para evitar solapamientos
+            function selectFreeHomeSlot(amr) {
+                const freeSlots = HOME_SLOTS.filter(slot => {
+                    const occupied = state.amrs.some(other => {
+                        if (other.id === amr.id) return false;
+                        const near = Math.hypot(other.x - slot.x, other.y - slot.y) < 0.06;
+                        const reserved = other.assignedSlot && other.assignedSlot.id === slot.id &&
+                            (other.state === 'IDLE' || other.state === 'RETURN_HOME');
+                        return near || reserved;
+                    });
+                    return !occupied;
+                });
+
+                if (freeSlots.length > 0) {
+                    // Preferir la plaza inferior si ambas están libres (PLAZA-2), dejando PLAZA-1 libre más arriba
+                    return freeSlots[freeSlots.length - 1];
+                }
+                return amr.id === 'AMR-01' ? HOME_SLOTS[0] : HOME_SLOTS[1];
+            }
+
+            // Ruta unidireccional desde Zona Disponible hacia dársena AS/RS (sale por serviceOutX ↑ -> launchY →)
+            function buildHomeToASRSWaypoints(amr) {
+                const wps = [{ x: LAYOUT.serviceOutX, y: amr.y }];
+                if (Math.abs(amr.y - LAYOUT.launchY) > 0.01) {
+                    wps.push({ x: LAYOUT.serviceOutX, y: LAYOUT.launchY });
+                }
+                wps.push({ x: LAYOUT.asrsDock.x, y: LAYOUT.launchY });
+                wps.push({ x: LAYOUT.asrsDock.x, y: LAYOUT.asrsDock.y });
+                return wps;
+            }
+
+            // Ruta unidireccional desde Zona Disponible hacia bahía de espera AS/RS
+            function buildHomeToASRSWaitWaypoints(amr) {
+                const wps = [{ x: LAYOUT.serviceOutX, y: amr.y }];
+                if (Math.abs(amr.y - LAYOUT.launchY) > 0.01) {
+                    wps.push({ x: LAYOUT.serviceOutX, y: LAYOUT.launchY });
+                }
+                wps.push({ x: amr.asrsWaitPos.x, y: LAYOUT.launchY });
+                wps.push({ x: amr.asrsWaitPos.x, y: amr.asrsWaitPos.y });
+                return wps;
+            }
+
+            // Ruta unidireccional Drive-Through de retorno a Zona Disponible (siempre entra por serviceInX ↓)
+            function buildReturnHomeWaypoints(amr) {
+                const slot = selectFreeHomeSlot(amr);
+                amr.assignedSlot = slot;
+
+                // Si sale de Bahía de Carga: sale por carril Este (serviceOutX ↑) -> gira Oeste en ringTopY -> baja por serviceInX (↓) -> entra a plaza
+                if (amr.y >= 0.67 && amr.x <= LAYOUT.serviceOutX + 0.02) {
+                    return [
+                        { x: LAYOUT.serviceOutX, y: amr.y },
+                        { x: LAYOUT.serviceOutX, y: LAYOUT.ringTopY },
+                        { x: LAYOUT.serviceInX, y: LAYOUT.ringTopY },
+                        { x: LAYOUT.serviceInX, y: slot.y },
+                        { x: slot.x, y: slot.y }
+                    ];
+                }
+
+                // Retorno estándar desde Cobot por anillo superior (←) -> bajada por serviceInX (↓) -> entrada a plaza
+                return [
+                    { x: LAYOUT.ringRightX, y: LAYOUT.ringTopY },
+                    { x: LAYOUT.serviceInX, y: LAYOUT.ringTopY },
+                    { x: LAYOUT.serviceInX, y: slot.y },
+                    { x: slot.x, y: slot.y }
+                ];
+            }
+
+            // Ruta estrictamente unidireccional hacia Bahía de Carga desde cualquier posición válida
+            function buildToChargeWaypoints(amr) {
+                const cp = amr.chargePos;
+
+                // Caso 1: Ya circulando hacia abajo en el corredor de ingreso Oeste (serviceInX)
+                if (amr.x <= LAYOUT.serviceInX + 0.025 && amr.y < cp.y) {
+                    return [
+                        { x: LAYOUT.serviceInX, y: cp.y },
+                        { x: cp.x, y: cp.y }
+                    ];
+                }
+
+                // Caso 2: En Zona Disponible o saliendo hacia carril Este (serviceOutX ↑) -> rodea por arriba hacia serviceInX (↓)
+                if (amr.x <= LAYOUT.serviceOutX + 0.025 && amr.y > LAYOUT.ringTopY + 0.02) {
+                    return [
+                        { x: LAYOUT.serviceOutX, y: amr.y },
+                        { x: LAYOUT.serviceOutX, y: LAYOUT.ringTopY },
+                        { x: LAYOUT.serviceInX, y: LAYOUT.ringTopY },
+                        { x: LAYOUT.serviceInX, y: cp.y },
+                        { x: cp.x, y: cp.y }
+                    ];
+                }
+
+                // Caso 3: Ya sobre el carril superior (ringTopY ←)
+                if (amr.y <= LAYOUT.ringTopY + 0.025) {
+                    return [
+                        { x: LAYOUT.serviceInX, y: LAYOUT.ringTopY },
+                        { x: LAYOUT.serviceInX, y: cp.y },
+                        { x: cp.x, y: cp.y }
+                    ];
+                }
+
+                // Caso 4: En Cobot o carril derecho (ringRightX ↑)
+                if (amr.x >= LAYOUT.ringRightX - 0.04) {
+                    return [
+                        { x: LAYOUT.ringRightX, y: LAYOUT.ringTopY },
+                        { x: LAYOUT.serviceInX, y: LAYOUT.ringTopY },
+                        { x: LAYOUT.serviceInX, y: cp.y },
+                        { x: cp.x, y: cp.y }
+                    ];
+                }
+
+                // Caso 5: Cancelado en camino a AS/RS o en espera AS/RS -> sube limpiamente a ringTopY (←) sin retroceder
+                const mergeX = Math.max(0.37, amr.x);
+                const wps = [];
+                if (amr.x < mergeX - 0.005) {
+                    wps.push({ x: mergeX, y: amr.y });
+                }
+                wps.push({ x: mergeX, y: LAYOUT.ringTopY });
+                wps.push({ x: LAYOUT.serviceInX, y: LAYOUT.ringTopY });
+                wps.push({ x: LAYOUT.serviceInX, y: cp.y });
+                wps.push({ x: cp.x, y: cp.y });
+                return wps;
+            }
+
+            // Actualizar insignia del sistema anticolisión WCS
+            function updateSafetyUI() {
+                if (!elSafetyBadge) return;
+                const activeHold = state.amrs.some(a => a.yielded);
+                if (activeHold) {
+                    elSafetyBadge.textContent = `🛑 Freno WCS activo • ${state.safetyStops} paradas`;
+                    elSafetyBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-950/90 border border-amber-400/70 text-amber-200 animate-pulse';
+                } else {
+                    elSafetyBadge.textContent = `🛡️ Anticolisión: ${state.safetyStops} paradas`;
+                    elSafetyBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300';
+                }
+            }
+
+            // Actualizar aspecto del botón de contingencia
+            function updateContingencyUI() {
+                if (state.jammed) {
+                    btnContingency.textContent = '✅ Resolver Atasco (Reactivar Cinta)';
+                    btnContingency.className = 'w-full px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 border border-emerald-400 text-white font-bold text-xs transition shadow-lg shadow-emerald-600/30 cursor-pointer animate-pulse';
+                    elInboundBadge.textContent = 'Muelle 01 • DETENIDO';
+                    elInboundBadge.className = 'text-[11px] font-bold text-rose-400';
+                } else {
+                    btnContingency.textContent = '⚠️ Inyectar Contingencia (Atasco Cinta)';
+                    btnContingency.className = 'w-full px-3 py-2 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/50 text-rose-200 font-bold text-xs transition cursor-pointer';
+                    elInboundBadge.textContent = 'Muelle 01 • Activo';
+                    elInboundBadge.className = 'text-[11px] text-slate-400';
+                }
+            }
+
+            // Actualizar estado de flota y botones de batería
+            function updateFleetUI() {
+                const idleCount = state.amrs.filter(a => a.state === 'IDLE').length;
+                const chargingCount = state.amrs.filter(a => a.state === 'CHARGING' || a.state === 'TO_CHARGE').length;
+                const busyCount = state.amrs.length - idleCount - chargingCount;
+
+                if (idleCount === state.amrs.length) {
+                    elAmrCountBadge.textContent = `${idleCount}/${state.amrs.length} disponibles`;
+                    elAmrCountBadge.className = 'text-[11px] font-semibold text-emerald-300';
+                } else if (chargingCount > 0) {
+                    elAmrCountBadge.textContent = `${idleCount} disp. • ${busyCount} misión • ${chargingCount} carga`;
+                    elAmrCountBadge.className = 'text-[11px] font-semibold text-sky-300';
+                } else {
+                    elAmrCountBadge.textContent = `${idleCount} disp. • ${busyCount} en misión`;
+                    elAmrCountBadge.className = 'text-[11px] font-semibold text-amber-300';
+                }
+
+                const buttons = [btnChargeAMR1, btnChargeAMR2];
+                state.amrs.forEach((amr, idx) => {
+                    const btn = buttons[idx];
+                    if (!btn) return;
+                    const bat = Math.round(amr.battery);
+                    if (amr.state === 'CHARGING') {
+                        btn.textContent = `⚡ ${amr.id} (${bat}%)`;
+                        btn.className = 'px-2.5 py-2 rounded-lg bg-sky-900/70 border border-sky-500/60 text-xs font-bold text-sky-200 transition cursor-pointer';
+                    } else if (amr.state === 'TO_CHARGE') {
+                        btn.textContent = `🔌 ${amr.id} a carga (${bat}%)`;
+                        btn.className = 'px-2.5 py-2 rounded-lg bg-sky-950/70 border border-sky-700 text-xs font-semibold text-sky-300 transition cursor-pointer';
+                    } else if (amr.chargePending) {
+                        btn.textContent = `⏳ ${amr.id} cola (${bat}%)`;
+                        btn.className = 'px-2.5 py-2 rounded-lg bg-amber-950/70 border border-amber-500/60 text-xs font-semibold text-amber-200 transition cursor-pointer';
+                    } else if (bat < 20) {
+                        btn.textContent = `🪫 ${amr.id} (${bat}%)`;
+                        btn.className = 'px-2.5 py-2 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/60 text-xs font-bold text-rose-200 transition cursor-pointer';
+                    } else {
+                        btn.textContent = `🔋 ${amr.id} (${bat}%)`;
+                        btn.className = 'px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer';
+                    }
+                });
+            }
+
+            // Resetear panel Pick-to-Light
+            function resetPickToLightUI() {
+                elPtlPanel.className = 'p-2.5 rounded-lg bg-slate-800/90 border border-slate-700 transition-all';
+                elPtlPing.classList.add('hidden');
+                elPtlBulb.className = 'relative inline-flex rounded-full h-3.5 w-3.5 bg-slate-600 border border-slate-500';
+                elPtlStatus.textContent = 'Pick-to-Light en espera';
+                elPtlStatus.className = 'text-xs font-semibold text-slate-400';
+                elPtlDisplay.classList.add('hidden');
+                btnConfirmPick.disabled = true;
+                btnConfirmPick.className = 'px-3 py-2 rounded-lg bg-slate-700 text-slate-400 font-bold text-xs cursor-not-allowed whitespace-nowrap';
+            }
+
+            // Calcular y renderizar KPIs reales del turno
+            function updateKPIs() {
+                const inTransit = getInTransitStockCount();
+                const transitTag = inTransit > 0 ? ` <span class="text-[11px] font-semibold text-sky-300">(+${inTransit})</span>` : '';
+                elKpiStock.innerHTML = `${state.stockCount} <span class="text-xs font-normal text-slate-400">/ ${state.maxStock} celdas</span>${transitTag}`;
+                elKpiOrders.textContent = String(state.ordersCompleted);
+                elKpiPallets.textContent = String(state.palletsCompleted);
+
+                // Eficiencia OEE real: 100% base descontando tiempo de atasco y demoras prolongadas en Pick-to-Light
+                let eff = 100;
+                if (state.activeSimSeconds > 1) {
+                    const effectiveLoss = state.downtimeSeconds;
+                    const ratio = Math.max(0, 1 - (effectiveLoss / Math.max(20, state.activeSimSeconds)));
+                    eff = Math.round(Math.max(40, Math.min(100, ratio * 100)));
+                }
+                if (state.jammed) {
+                    eff = Math.min(eff, 85);
+                }
+                elKpiEfficiency.textContent = `${eff}%`;
+                elKpiEfficiency.className = eff >= 85
+                    ? 'text-xl font-extrabold text-emerald-400 mt-0.5'
+                    : (eff >= 65 ? 'text-xl font-extrabold text-amber-400 mt-0.5' : 'text-xl font-extrabold text-rose-400 mt-0.5');
+            }
+
+            // Actualizar barra superior de guía operativa según contexto actual
+            function updateGuideBanner() {
+                if (state.jammed) {
+                    elGuideBanner.className = 'bg-rose-950/70 border-b border-rose-700/70 px-4 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm transition-colors';
+                    elGuideDot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-rose-400 animate-ping shrink-0';
+                    elGuideLabel.className = 'font-bold text-rose-300 shrink-0';
+                    elGuideLabel.textContent = 'ALERTA WCS:';
+                    elGuideText.textContent = '¡ATASCO EN CONVEYOR! Presione "Resolver Atasco" para destrabar el transportador.';
+                    return;
+                }
+                if (state.waitingPickAMR) {
+                    const t = state.waitingPickAMR.pickTask;
+                    elGuideBanner.className = 'bg-amber-950/60 border-b border-amber-700/60 px-4 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm transition-colors';
+                    elGuideDot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0';
+                    elGuideLabel.className = 'font-bold text-amber-300 shrink-0';
+                    elGuideLabel.textContent = 'PICK-TO-LIGHT:';
+                    elGuideText.textContent = `¡ACCIÓN REQUERIDA! Extraiga ${t.qty}x ${t.sku} (${t.bin}) de ${state.waitingPickAMR.id} y presione "Confirmar Luz".`;
+                    return;
+                }
+                elGuideBanner.className = 'bg-cyan-950/50 border-b border-cyan-800/50 px-4 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm transition-colors';
+                elGuideDot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0';
+                elGuideLabel.className = 'font-bold text-cyan-300 shrink-0';
+                elGuideLabel.textContent = 'GUÍA OPERATIVA:';
+
+                const lowBatteryAMR = state.amrs.find(a => a.state === 'IDLE' && a.battery < 15);
+                if (lowBatteryAMR) {
+                    elGuideText.textContent = `${lowBatteryAMR.id} tiene batería baja (${Math.round(lowBatteryAMR.battery)}%). Envíelo a recargar desde la Torre de Control WCS.`;
+                    return;
+                }
+                if (state.stockCount > 0 && state.amrs.some(a => a.state === 'IDLE')) {
+                    elGuideText.textContent = 'Puede inyectar cajas en Inbound o presionar "Lanzar Ola de Picking" para despachar un AMR.';
+                    return;
+                }
+                if (state.stockCount === 0 && getInTransitStockCount() === 0) {
+                    elGuideText.textContent = 'Sin stock en AS/RS. Presione "+ Caja Stock" para reponer el almacén automático.';
+                    return;
+                }
+                elGuideText.textContent = 'Flota en operación. Supervise el flujo WMS/WCS o inyecte carga Cross-Dock.';
+            }
+
+            // Reiniciar simulación completa
+            function resetSimulation() {
+                state.paused = false;
+                state.secondsElapsed = 8 * 3600;
+                state.activeSimSeconds = 0;
+                state.downtimeSeconds = 0;
+                state.ptlWaitSeconds = 0;
+                state.stockCount = 12;
+                state.ordersCompleted = 0;
+                state.palletsCompleted = 0;
+                state.safetyStops = 0;
+                state.jammed = false;
+                state.boxes = [];
+                state.particles = [];
+                state.waitingPickAMR = null;
+                state.cobotBoxes = 0;
+                state.cobotAngle = -0.5;
+                state.cobotTargetAngle = -0.5;
+                state.cobotFlash = 0;
+                state.asrsCraneX = 0.53;
+                state.asrsCraneTargetX = 0.53;
+                state.orderCounter = 101;
+                document.getElementById('btnTogglePause').textContent = '⏸ Pausar';
+                resetPickToLightUI();
+                updateContingencyUI();
+                initIntersections();
+                initAMRs();
+                updateSafetyUI();
+                updateFleetUI();
+                updateKPIs();
+                updateGuideBanner();
+                elEventLog.innerHTML = '';
+                logEvent('Sistema SIM-LOG 4.0 inicializado con control anticolisión WCS y semáforos activos.', 'wms');
+            }
+
+            // Verificar separación mínima en punto de inducción para evitar superposición de cajas
+            function canInductBox() {
+                if (state.jammed) {
+                    logEvent('CONVEYOR: Cinta detenida por atasco. Resuelva la contingencia antes de inducir cajas.', 'error');
+                    return false;
+                }
+                const entryBlocked = state.boxes.some(b => b.x < LAYOUT.conveyorStartX + 0.055 && Math.abs(b.y - LAYOUT.conveyorY) < 0.04);
+                if (entryBlocked) {
+                    logEvent('CONVEYOR: Espere un instante a que se despeje el sensor de inducción en Muelle 01.', 'warn');
+                    return false;
+                }
+                return true;
+            }
+
+            // ACCIÓN 1A: Inyectar caja para almacenamiento AS/RS
+            function addStockBox() {
+                if (!canInductBox()) return;
+                if (state.stockCount + getInTransitStockCount() >= state.maxStock) {
+                    logEvent('WMS: Almacén AS/RS al 100% (incluyendo cajas en tránsito). Despache pedidos primero.', 'warn');
+                    return;
+                }
+                const id = `STK-${Math.floor(100 + Math.random() * 899)}`;
+                state.boxes.push({
+                    id,
+                    type: 'STOCK',
+                    x: LAYOUT.conveyorStartX,
+                    y: LAYOUT.conveyorY,
+                    stage: 'MAIN'
+                });
+                logEvent(`INBOUND: Caja ${id} inducida en Muelle 01 hacia almacén AS/RS.`, 'wms');
+                updateKPIs();
+                updateGuideBanner();
+            }
+
+            // ACCIÓN 1B: Inyectar caja Cross-Docking directa al Cobot
+            function addCrossDockBox() {
+                if (!canInductBox()) return;
+                const id = `XD-${Math.floor(100 + Math.random() * 899)}`;
+                state.boxes.push({
+                    id,
+                    type: 'CROSSDOCK',
+                    x: LAYOUT.conveyorStartX,
+                    y: LAYOUT.conveyorY,
+                    stage: 'TO_DIVERTER'
+                });
+                logEvent(`CROSS-DOCK: Carga urgente ${id} inducida hacia desviador directo al Cobot.`, 'info');
+                updateGuideBanner();
+            }
+
+            // ACCIÓN 2: Lanzar ola de picking asignando un AMR disponible
+            function launchPickingWave() {
+                if (state.stockCount <= 0) {
+                    logEvent('WMS: Sin stock disponible en AS/RS. Induzca cajas "+ Caja Stock" primero.', 'warn');
+                    return;
+                }
+                const idleAMRs = state.amrs.filter(a => a.state === 'IDLE');
+                if (idleAMRs.length === 0) {
+                    logEvent('WCS: Todos los robots AMR están ocupados o cargando. Espere a que se libere uno.', 'warn');
+                    return;
+                }
+                // Priorizar el AMR disponible con mayor nivel de batería
+                idleAMRs.sort((a, b) => b.battery - a.battery);
+                const freeAMR = idleAMRs[0];
+
+                if (freeAMR.battery < 15) {
+                    logEvent(`WCS: ${freeAMR.id} con batería crítica (${Math.round(freeAMR.battery)}%). Envíelo a cargar.`, 'warn');
+                    return;
+                }
+
+                state.stockCount = Math.max(0, state.stockCount - 1);
+                freeAMR.hasCargo = false;
+                freeAMR.cargoId = `PED-${state.orderCounter++}`;
+                freeAMR.pickTask = {
+                    sku: skus[Math.floor(Math.random() * skus.length)],
+                    bin: bins[Math.floor(Math.random() * bins.length)],
+                    qty: Math.floor(1 + Math.random() * 4)
+                };
+
+                if (isASRSBusy(freeAMR)) {
+                    freeAMR.state = 'QUEUED_ASRS';
+                    freeAMR.waypoints = buildHomeToASRSWaitWaypoints(freeAMR);
+                    logEvent(`WCS TRÁFICO: Dársena AS/RS ocupada; ${freeAMR.id} (${freeAMR.cargoId}) aguarda en Bahía Espera AS/RS.`, 'warn');
+                } else {
+                    freeAMR.state = 'TO_ASRS';
+                    freeAMR.waypoints = buildHomeToASRSWaypoints(freeAMR);
+                    logEvent(`WCS: ${freeAMR.id} despachado al AS/RS por ${freeAMR.cargoId} (${freeAMR.pickTask.sku}).`, 'wms');
+                }
+                updateFleetUI();
+                updateKPIs();
+                updateGuideBanner();
+            }
+
+            // ACCIÓN 3: Confirmar luz en Pick-to-Light
+            function confirmPickToLight() {
+                if (!state.waitingPickAMR) return;
+                const amr = state.waitingPickAMR;
+                const task = amr.pickTask;
+
+                spawnParticles(amr.x, amr.y, '#10b981');
+                logEvent(`PICK-TO-LIGHT: Confirmada extracción de ${task.qty}x ${task.sku} (${task.bin}) en ${amr.id}. Rumbo al Cobot.`, 'success');
+
+                amr.state = 'TO_COBOT';
+                amr.waypoints = [
+                    { x: LAYOUT.ringRightX, y: LAYOUT.ringBottomY },
+                    { x: LAYOUT.cobotDock.x, y: LAYOUT.cobotDock.y }
+                ];
+                state.waitingPickAMR = null;
+                state.ptlWaitSeconds = 0;
+
+                resetPickToLightUI();
+                updateFleetUI();
+                updateGuideBanner();
+            }
+
+            // Alimentar Cobot al entregar carga (Picking o Cross-Docking)
+            function feedCobot(labelId, sourceType = 'PICKING') {
+                state.ordersCompleted++;
+                state.cobotBoxes++;
+                state.cobotTargetAngle = (state.cobotBoxes % 2 === 0) ? 0.42 : -0.48;
+                state.cobotFlash = 0.6;
+                spawnParticles(0.87, 0.49, sourceType === 'CROSSDOCK' ? '#d946ef' : '#6366f1');
+
+                if (state.cobotBoxes >= 3) {
+                    state.cobotBoxes = 0;
+                    state.palletsCompleted++;
+                    spawnParticles(0.875, 0.80, '#818cf8');
+                    logEvent(`COBOT OUTBOUND: Pallet #${state.palletsCompleted} consolidado (${labelId}) y despachado a muelle.`, 'success');
+                } else {
+                    const tag = sourceType === 'CROSSDOCK' ? 'Cross-Dock' : 'Pedido';
+                    logEvent(`COBOT: ${tag} ${labelId} paletizado (${state.cobotBoxes}/3 cajas en pallet actual).`, 'info');
+                }
+                updateKPIs();
+            }
+
+            // Enviar AMR específico a estación de carga sin perder inventario
+            function sendAMRToCharge(amrId) {
+                const amr = state.amrs.find(a => a.id === amrId);
+                if (!amr) return;
+
+                if (amr.state === 'CHARGING' || amr.state === 'TO_CHARGE') {
+                    logEvent(`WCS: ${amr.id} ya se encuentra en proceso de recarga (${Math.round(amr.battery)}%).`, 'info');
+                    return;
+                }
+                if (amr.battery >= 99) {
+                    logEvent(`WCS: ${amr.id} ya posee carga completa (100%).`, 'info');
+                    return;
+                }
+
+                // Si está libre o regresando sin carga, enviar de inmediato a cargar
+                if (amr.state === 'IDLE' || amr.state === 'RETURN_HOME') {
+                    amr.chargePending = false;
+                    amr.state = 'TO_CHARGE';
+                    amr.waypoints = buildToChargeWaypoints(amr);
+                    logEvent(`WCS: ${amr.id} enviado directamente a Bahía de Carga.`, 'info');
+                    updateFleetUI();
+                    updateGuideBanner();
+                    return;
+                }
+
+                // Si aún no retiró el Tote del AS/RS, cancelar orden limpiamente devolviendo el stock reservado
+                if (amr.state === 'QUEUED_ASRS' || amr.state === 'TO_ASRS') {
+                    state.stockCount = Math.min(state.maxStock, state.stockCount + 1);
+                    const canceledOrder = amr.cargoId;
+                    amr.hasCargo = false;
+                    amr.cargoId = null;
+                    amr.pickTask = null;
+                    amr.chargePending = false;
+                    amr.state = 'TO_CHARGE';
+                    amr.waypoints = buildToChargeWaypoints(amr);
+                    logEvent(`WCS: Misión ${canceledOrder} cancelada antes de carga (stock restaurado); ${amr.id} va a ${amr.chargeSlot.id}.`, 'warn');
+                    updateKPIs();
+                    updateFleetUI();
+                    updateGuideBanner();
+                    return;
+                }
+
+                // Si ya transporta carga o está cargando en AS/RS, programar recarga automática al entregar en el Cobot
+                amr.chargePending = !amr.chargePending;
+                if (amr.chargePending) {
+                    logEvent(`WCS: ${amr.id} en misión con carga; recarga en ${amr.chargeSlot.id} programada tras entregar en Cobot.`, 'warn');
+                } else {
+                    logEvent(`WCS: Recarga diferida cancelada para ${amr.id}.`, 'info');
+                }
+                updateFleetUI();
+            }
+
+            // Alternar contingencia (atasco en conveyor)
+            function toggleContingency() {
+                state.jammed = !state.jammed;
+                if (state.jammed) {
+                    logEvent('CONTINGENCIA: Atasco en transportador principal. Cintas detenidas.', 'error');
+                } else {
+                    logEvent('CONTINGENCIA RESUELTA: Transportador reactivado por el operador.', 'success');
+                }
+                updateContingencyUI();
+                updateKPIs();
+                updateGuideBanner();
+            }
+
+            // Comprobar si un segmento (x1,y1)->(x2,y2) pasa a menos de `radius` del punto (px,py)
+            function segmentPassesNearPoint(x1, y1, x2, y2, px, py, radius) {
+                const vx = x2 - x1;
+                const vy = y2 - y1;
+                const lenSq = vx * vx + vy * vy;
+                if (lenSq < 0.000001) {
+                    return Math.hypot(px - x1, py - y1) <= radius;
+                }
+                const t = Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / lenSq));
+                const projX = x1 + t * vx;
+                const projY = y1 + t * vy;
+                return Math.hypot(px - projX, py - projY) <= radius;
+            }
+
+            // Determinar si el AMR se encuentra dentro de una bahía lateral (Zona Disponible, Carga o Espera)
+            function isInsideBay(x, y) {
+                const inHomeOrCharge = x >= 0.075 && x <= 0.20 && y >= 0.40 && y <= 0.92;
+                const inAsrsWait = x >= 0.36 && x <= 0.50 && y >= 0.51 && y <= 0.63;
+                const inPtlWait = x >= 0.32 && x <= 0.47 && y >= 0.77 && y <= 0.91;
+                return inHomeOrCharge || inAsrsWait || inPtlWait;
+            }
+
+            // Actualizar liberación de semáforos de intersección WCS en cada cuadro
+            function updateIntersectionLocks() {
+                state.intersections.forEach(inter => {
+                    if (!inter.ownerId) return;
+                    const owner = state.amrs.find(a => a.id === inter.ownerId);
+                    if (!owner) {
+                        inter.ownerId = null;
+                        return;
+                    }
+                    const d = Math.hypot(owner.x - inter.x, owner.y - inter.y);
+                    const parked = ['IDLE', 'CHARGING', 'WAITING_PICK', 'LOADING_ASRS'].includes(owner.state);
+                    if (parked && d > inter.lockRadius) {
+                        inter.ownerId = null;
+                        return;
+                    }
+                    if (d > inter.approachRadius + 0.015) {
+                        inter.ownerId = null;
+                        return;
+                    }
+                    // Si ya salió del radio de bloqueo y su siguiente waypoint se aleja del cruce, liberar de inmediato
+                    if (d > inter.lockRadius) {
+                        const nextWp = owner.waypoints && owner.waypoints[0];
+                        if (!nextWp || !segmentPassesNearPoint(owner.x, owner.y, nextWp.x, nextWp.y, inter.x, inter.y, inter.lockRadius)) {
+                            inter.ownerId = null;
+                        }
+                    }
+                });
+            }
+
+            // Capa 1: Control de semáforos exclusivos en los 3 cruces críticos WCS
+            function checkIntersectionSemaphores(amr, nextX, nextY) {
+                const nextWp = amr.waypoints && amr.waypoints[0];
+                if (!nextWp) return { blocked: false };
+
+                for (const inter of state.intersections) {
+                    if (inter.ownerId === amr.id) continue;
+
+                    const curDist = Math.hypot(amr.x - inter.x, amr.y - inter.y);
+                    const nextDist = Math.hypot(nextX - inter.x, nextY - inter.y);
+                    if (curDist > inter.approachRadius || nextDist >= curDist) continue;
+
+                    // Verificar si la trayectoria real hacia el siguiente waypoint entra a este cruce
+                    const entersBox = segmentPassesNearPoint(amr.x, amr.y, nextWp.x, nextWp.y, inter.x, inter.y, inter.lockRadius);
+                    if (!entersBox) continue;
+
+                    // Comprobar si hay otro AMR físicamente dentro del cruce
+                    const otherPhysicallyInside = state.amrs.some(other =>
+                        other.id !== amr.id && Math.hypot(other.x - inter.x, other.y - inter.y) < inter.lockRadius
+                    );
+
+                    if (inter.ownerId === null && !otherPhysicallyInside) {
+                        inter.ownerId = amr.id;
+                        continue;
+                    }
+
+                    // Detener limpiamente antes de invadir el cruce ocupado
+                    if (curDist > inter.lockRadius * 0.72) {
+                        return { blocked: true, name: inter.id };
+                    }
+                }
+                return { blocked: false };
+            }
+
+            // Sistema de detención anticolisión de 3 capas (Semáforos WCS + Escudo de Emergencia + LiDAR Predictivo)
+            function evaluateSafetyStop(amr, nextX, nextY, dirX, dirY) {
+                const staticStates = ['IDLE', 'WAITING_PICK', 'CHARGING', 'LOADING_ASRS'];
+                if (staticStates.includes(amr.state)) return { stopped: false };
+
+                // Capa 1: Semáforos exclusivos en intersecciones WCS
+                const sem = checkIntersectionSemaphores(amr, nextX, nextY);
+                if (sem.blocked) {
+                    return { stopped: true, reason: 'SEMAPHORE', detail: sem.name };
+                }
+
+                // Capa 2 y 3: Escudo físico LiDAR + Predicción de cruce/incorporación contra TODOS los demás AMR
+                const myInBay = isInsideBay(amr.x, amr.y);
+                const lookDist = 0.085;
+                const myPrio = STATE_PRIORITY[amr.state] || 1;
+
+                for (const other of state.amrs) {
+                    if (other.id === amr.id) continue;
+
+                    const relX = other.x - amr.x;
+                    const relY = other.y - amr.y;
+                    const curDist = Math.hypot(relX, relY);
+                    const nextDist = Math.hypot(other.x - nextX, other.y - nextY);
+                    const gettingCloser = nextDist < curDist - 0.0001;
+
+                    // Escudo de Parada de Emergencia (Bumper LiDAR): nunca permite invadir el radio físico de otro robot
+                    if (nextDist < 0.056 && gettingCloser) {
+                        return { stopped: true, reason: 'LIDAR_HARD', detail: other.id };
+                    }
+
+                    if (curDist > 0.145 || curDist < 0.0001) continue;
+
+                    const forwardDot = (relX / curDist) * dirX + (relY / curDist) * dirY;
+
+                    // Distancia de seguimiento frontal en el mismo carril (frena suavemente detrás de otro AMR)
+                    if (forwardDot > 0.65 && curDist < 0.095 && gettingCloser) {
+                        return { stopped: true, reason: 'LIDAR_FOLLOW', detail: other.id };
+                    }
+
+                    const otherMoving = !staticStates.includes(other.state) && other.waypoints && other.waypoints.length > 0 && !other.yielded;
+                    if (!otherMoving) continue;
+
+                    // Predicción de intersección / incorporación (p. ej. saliendo de bahía de carga o plaza hacia carril activo)
+                    const otherDirX = Math.cos(other.heading);
+                    const otherDirY = Math.sin(other.heading);
+                    const midDist = Math.hypot(
+                        (amr.x + dirX * lookDist * 0.5) - (other.x + otherDirX * lookDist * 0.5),
+                        (amr.y + dirY * lookDist * 0.5) - (other.y + otherDirY * lookDist * 0.5)
+                    );
+                    const endDist = Math.hypot(
+                        (amr.x + dirX * lookDist) - (other.x + otherDirX * lookDist),
+                        (amr.y + dirY * lookDist) - (other.y + otherDirY * lookDist)
+                    );
+
+                    if (Math.min(midDist, endDist) < 0.066 && forwardDot > 0.12) {
+                        const otherInBay = isInsideBay(other.x, other.y);
+                        // Un AMR saliendo de una bahía SIEMPRE cede el paso a uno que ya circula en el corredor principal
+                        if (myInBay && !otherInBay) {
+                            return { stopped: true, reason: 'LIDAR_MERGE', detail: other.id };
+                        }
+                        if (!myInBay && otherInBay) {
+                            continue;
+                        }
+                        // Desempate determinístico por prioridad de etapa y luego ID (evita interbloqueos mutuos)
+                        const otherPrio = STATE_PRIORITY[other.state] || 1;
+                        const iYield = (myPrio < otherPrio) || (myPrio === otherPrio && amr.id > other.id);
+                        if (iYield) {
+                            return { stopped: true, reason: 'LIDAR_YIELD', detail: other.id };
+                        }
+                    }
+                }
+
+                return { stopped: false };
+            }
+
+            // Mover un AMR hacia el primer waypoint de su cola (devuelve true si llegó al destino final)
+            function advanceAMRAlongWaypoints(amr, dt, speedScale = 1.0) {
+                if (!amr.waypoints || amr.waypoints.length === 0) return true;
+
+                const target = amr.waypoints[0];
+                const dx = target.x - amr.x;
+                const dy = target.y - amr.y;
+                const dist = Math.hypot(dx, dy);
+
+                // Velocidad física normalizada (unidades de planta / segundo), con modo reducido si batería < 5%
+                const limpFactor = amr.battery <= 5 ? 0.65 : 1.0;
+                const moveStep = 0.145 * state.speed * speedScale * limpFactor * dt;
+
+                if (dist <= moveStep + 0.002) {
+                    const dirX = dist > 0.0001 ? dx / dist : Math.cos(amr.heading);
+                    const dirY = dist > 0.0001 ? dy / dist : Math.sin(amr.heading);
+                    const safetyEnd = evaluateSafetyStop(amr, target.x, target.y, dirX, dirY);
+                    if (safetyEnd.stopped) {
+                        registerSafetyStop(amr, safetyEnd, dt);
+                        return false;
+                    }
+                    amr.yielded = false;
+                    amr.stopReason = null;
+                    amr.stopDetail = '';
+                    amr.yieldTimer = 0;
+                    amr.x = target.x;
+                    amr.y = target.y;
+                    amr.waypoints.shift();
+                    return amr.waypoints.length === 0;
+                }
+
+                const dirX = dx / dist;
+                const dirY = dy / dist;
+                const nextX = amr.x + dirX * moveStep;
+                const nextY = amr.y + dirY * moveStep;
+
+                const safety = evaluateSafetyStop(amr, nextX, nextY, dirX, dirY);
+                if (safety.stopped) {
+                    registerSafetyStop(amr, safety, dt);
+                    return false;
+                }
+
+                amr.yielded = false;
+                amr.stopReason = null;
+                amr.stopDetail = '';
+                amr.yieldTimer = 0;
+                amr.heading = Math.atan2(dirY, dirX);
+                amr.x = nextX;
+                amr.y = nextY;
+
+                // Consumo de batería proporcional a la distancia recorrida (coherente a cualquier velocidad)
+                amr.battery = Math.max(0, amr.battery - moveStep * 4.8);
+                return false;
+            }
+
+            // Registrar detención preventiva del sistema anticolisión (contador + log sin spam)
+            function registerSafetyStop(amr, safety, dt) {
+                const wasYielded = amr.yielded;
+                amr.yielded = true;
+                amr.stopReason = safety.reason;
+                amr.stopDetail = safety.detail || '';
+                amr.yieldTimer += dt;
+
+                if (!wasYielded) {
+                    state.safetyStops++;
+                    if (state.activeSimSeconds - amr.lastStopLogTime >= 3.5) {
+                        amr.lastStopLogTime = state.activeSimSeconds;
+                        const causeText = safety.reason === 'SEMAPHORE'
+                            ? `semáforo WCS en ${safety.detail}`
+                            : `freno LiDAR preventivo ante ${safety.detail}`;
+                        logEvent(`SEGURIDAD WCS: ${amr.id} detenido automáticamente por ${causeText}.`, 'warn');
+                    }
+                }
+            }
+
+            // Actualizar lógica de simulación con delta-time (dt en segundos)
+            function update(dt) {
+                if (state.paused) return;
+
+                const simDt = dt * state.speed;
+                state.secondsElapsed += simDt;
+                state.activeSimSeconds += simDt;
+                elSimClock.textContent = formatSimClock(state.secondsElapsed);
+
+                // Actualizar estado de semáforos WCS antes de evaluar movimientos
+                updateIntersectionLocks();
+
+                // Registro de paradas y demoras para KPI de eficiencia OEE
+                if (state.jammed) {
+                    state.downtimeSeconds += simDt * 1.4;
+                }
+                if (state.waitingPickAMR) {
+                    state.ptlWaitSeconds += simDt;
+                    if (state.ptlWaitSeconds > 8) {
+                        state.downtimeSeconds += simDt * 0.45;
+                    }
+                } else {
+                    state.ptlWaitSeconds = 0;
+                }
+
+                // Animaciones mecánicas suaves (Cobot y transelevador AS/RS)
+                const lerpFactor = Math.min(1, dt * 5.0);
+                state.cobotAngle += (state.cobotTargetAngle - state.cobotAngle) * lerpFactor;
+                state.asrsCraneX += (state.asrsCraneTargetX - state.asrsCraneX) * Math.min(1, dt * 3.5);
+                if (state.cobotFlash > 0) {
+                    state.cobotFlash = Math.max(0, state.cobotFlash - dt);
+                }
+
+                // Actualizar cajas en transportadores (si no hay atasco)
+                if (!state.jammed) {
+                    state.flowPhase += 3.0 * simDt;
+                    const boxStep = 0.135 * simDt;
+
+                    for (let i = state.boxes.length - 1; i >= 0; i--) {
+                        const box = state.boxes[i];
+
+                        if (box.type === 'STOCK') {
+                            if (box.x < LAYOUT.conveyorEndX) {
+                                box.x = Math.min(LAYOUT.conveyorEndX, box.x + boxStep);
+                            } else {
+                                state.stockCount = Math.min(state.maxStock, state.stockCount + 1);
+                                // Mover transelevador hacia la celda recién ocupada
+                                const col = (state.stockCount - 1) % 8;
+                                state.asrsCraneTargetX = 0.40 + (col / 7) * 0.26;
+                                spawnParticles(LAYOUT.conveyorEndX + 0.02, LAYOUT.conveyorY, '#22d3ee');
+                                logEvent(`AS/RS: Caja ${box.id} almacenada automáticamente (${state.stockCount}/${state.maxStock}).`, 'wms');
+                                state.boxes.splice(i, 1);
+                                updateKPIs();
+                                updateGuideBanner();
+                            }
+                        } else if (box.type === 'CROSSDOCK') {
+                            // Recorrido sincronizado con la cinta elevada Cross-Dock:
+                            // 1) Muelle -> Desviador (0.24, 0.17)
+                            // 2) Desviador -> Elevación superior (0.24, 0.055)
+                            // 3) Tramo elevado sobre AS/RS -> (0.87, 0.055)
+                            // 4) Descenso directo a entrada Cobot -> (0.87, 0.34)
+                            if (box.stage === 'TO_DIVERTER') {
+                                box.x = Math.min(LAYOUT.diverterX, box.x + boxStep);
+                                if (box.x >= LAYOUT.diverterX) box.stage = 'CLIMB';
+                            } else if (box.stage === 'CLIMB') {
+                                box.y = Math.max(LAYOUT.crossDockTopY, box.y - boxStep);
+                                if (box.y <= LAYOUT.crossDockTopY) box.stage = 'OVERHEAD';
+                            } else if (box.stage === 'OVERHEAD') {
+                                box.x = Math.min(LAYOUT.crossDockDropX, box.x + boxStep * 1.15);
+                                if (box.x >= LAYOUT.crossDockDropX) box.stage = 'DROP';
+                            } else if (box.stage === 'DROP') {
+                                box.y = Math.min(LAYOUT.crossDockEndY, box.y + boxStep);
+                                if (box.y >= LAYOUT.crossDockEndY) {
+                                    feedCobot(box.id, 'CROSSDOCK');
+                                    state.boxes.splice(i, 1);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Actualizar flota de robots AMR
+                let fleetChanged = false;
+                state.amrs.forEach(amr => {
+                    // 1. Recargando en bahía
+                    if (amr.state === 'CHARGING') {
+                        amr.yielded = false;
+                        amr.stopReason = null;
+                        amr.battery = Math.min(100, amr.battery + 9.5 * simDt);
+                        if (amr.battery >= 100) {
+                            amr.state = 'RETURN_HOME';
+                            amr.waypoints = buildReturnHomeWaypoints(amr);
+                            logEvent(`WCS: ${amr.id} batería al 100%, saliendo de ${amr.chargeSlot.id} por carril Este hacia Zona Disponible.`, 'success');
+                            fleetChanged = true;
+                        }
+                        return;
+                    }
+
+                    // 2. En espera de dársena AS/RS
+                    if (amr.state === 'QUEUED_ASRS') {
+                        const arrived = advanceAMRAlongWaypoints(amr, dt, 0.95);
+                        if (arrived && !isASRSBusy(amr)) {
+                            amr.state = 'TO_ASRS';
+                            amr.waypoints = [
+                                { x: amr.x, y: LAYOUT.launchY },
+                                { x: LAYOUT.asrsDock.x, y: LAYOUT.launchY },
+                                { x: LAYOUT.asrsDock.x, y: LAYOUT.asrsDock.y }
+                            ];
+                            logEvent(`WCS TRÁFICO: Dársena AS/RS despejada; ${amr.id} avanza por ${amr.cargoId}.`, 'info');
+                            fleetChanged = true;
+                        }
+                        return;
+                    }
+
+                    // 3. Recibiendo contenedor (Tote) del transelevador AS/RS
+                    if (amr.state === 'LOADING_ASRS') {
+                        amr.yielded = false;
+                        amr.stopReason = null;
+                        state.asrsCraneTargetX = LAYOUT.asrsDock.x;
+                        amr.loadTimer -= simDt;
+                        if (amr.loadTimer <= 0) {
+                            amr.hasCargo = true;
+                            amr.state = 'TO_PTL';
+                            // Sale de la dársena hacia el carril superior (Oeste) -> baja por carril izquierdo -> entra a carril inferior hacia PTL
+                            amr.waypoints = [
+                                { x: LAYOUT.asrsDock.x, y: LAYOUT.ringTopY },
+                                { x: LAYOUT.ringLeftX, y: LAYOUT.ringTopY },
+                                { x: LAYOUT.ringLeftX, y: LAYOUT.ringBottomY },
+                                { x: LAYOUT.ptlDock.x, y: LAYOUT.ptlDock.y }
+                            ];
+                            spawnParticles(amr.x, amr.y - 0.03, '#06b6d4');
+                            logEvent(`AMR: ${amr.id} cargó Tote ${amr.cargoId} -> circulando por anillo hacia Pick-to-Light.`, 'info');
+                            fleetChanged = true;
+                        }
+                        return;
+                    }
+
+                    // 4. Semáforo WCS antes de entrar al puesto Pick-to-Light (sin retrocesos en carril inferior)
+                    if (amr.state === 'TO_PTL' && amr.y >= LAYOUT.ringBottomY - 0.01 && amr.x >= LAYOUT.ringLeftX + 0.01 && amr.x <= amr.ptlWaitPos.x + 0.005) {
+                        if (isPTLOccupied(amr)) {
+                            amr.state = 'QUEUED_PTL';
+                            amr.waypoints = [
+                                { x: amr.ptlWaitPos.x, y: LAYOUT.ringBottomY },
+                                { x: amr.ptlWaitPos.x, y: amr.ptlWaitPos.y }
+                            ];
+                            logEvent(`WCS TRÁFICO: PTL ocupado; ${amr.id} ingresa a Bahía Espera PTL sin obstruir el carril.`, 'warn');
+                            fleetChanged = true;
+                            return;
+                        }
+                    }
+
+                    // 5. En bahía lateral de espera PTL
+                    if (amr.state === 'QUEUED_PTL') {
+                        const arrived = advanceAMRAlongWaypoints(amr, dt, 0.95);
+                        if (arrived && !isPTLOccupied(amr)) {
+                            amr.state = 'TO_PTL';
+                            amr.waypoints = [
+                                { x: amr.ptlWaitPos.x, y: LAYOUT.ringBottomY },
+                                { x: LAYOUT.ptlDock.x, y: LAYOUT.ptlDock.y }
+                            ];
+                            logEvent(`WCS TRÁFICO: Puesto Pick-to-Light libre; ${amr.id} se reincorpora y avanza.`, 'info');
+                            fleetChanged = true;
+                        }
+                        return;
+                    }
+
+                    // 6. En reposo o esperando confirmación del estudiante
+                    if (amr.state === 'IDLE' || amr.state === 'WAITING_PICK') {
+                        amr.yielded = false;
+                        amr.stopReason = null;
+                        return;
+                    }
+
+                    // 7. Avance normal por waypoints para TO_ASRS, TO_PTL, TO_COBOT, RETURN_HOME, TO_CHARGE
+                    const arrived = advanceAMRAlongWaypoints(amr, dt, 1.0);
+                    if (!arrived) return;
+
+                    // Transición al llegar al destino final
+                    if (amr.state === 'TO_ASRS') {
+                        amr.state = 'LOADING_ASRS';
+                        amr.loadTimer = 0.85;
+                        amr.heading = -Math.PI / 2;
+                    } else if (amr.state === 'TO_PTL') {
+                        amr.state = 'WAITING_PICK';
+                        amr.heading = Math.PI / 2;
+                        state.waitingPickAMR = amr;
+                        const task = amr.pickTask;
+
+                        elPtlPanel.className = 'p-2.5 rounded-lg bg-amber-950/60 border-2 border-amber-400 shadow-lg shadow-amber-500/20 transition-all';
+                        elPtlPing.classList.remove('hidden');
+                        elPtlBulb.className = 'relative inline-flex rounded-full h-3.5 w-3.5 bg-amber-400 border border-amber-200 shadow-[0_0_12px_#fbbf24]';
+                        elPtlStatus.textContent = `¡LUZ ACTIVA! (${amr.id} • ${amr.cargoId})`;
+                        elPtlStatus.className = 'text-xs font-bold text-amber-300';
+                        elPtlSku.textContent = `${task.bin} • ${task.sku}`;
+                        elPtlQty.textContent = `EXTRAER: ${task.qty} UNID.`;
+                        elPtlDisplay.classList.remove('hidden');
+                        btnConfirmPick.disabled = false;
+                        btnConfirmPick.className = 'px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition shadow-lg shadow-amber-500/30 cursor-pointer whitespace-nowrap';
+
+                        logEvent(`PICK-TO-LIGHT: Luz encendida en ${task.bin} -> Extraer ${task.qty} unid. de ${task.sku}.`, 'warn');
+                        fleetChanged = true;
+                        updateGuideBanner();
+                    } else if (amr.state === 'TO_COBOT') {
+                        const deliveredId = amr.cargoId || amr.id;
+                        amr.hasCargo = false;
+                        amr.cargoId = null;
+                        amr.pickTask = null;
+                        feedCobot(deliveredId, 'PICKING');
+
+                        // Si tenía recarga pendiente o batería crítica (<12%), ir directo a Bahía de Carga
+                        if (amr.chargePending || amr.battery < 12) {
+                            const wasAuto = !amr.chargePending;
+                            amr.chargePending = false;
+                            amr.state = 'TO_CHARGE';
+                            amr.waypoints = buildToChargeWaypoints(amr);
+                            logEvent(
+                                wasAuto
+                                    ? `WCS ENERGÍA: ${amr.id} con batería baja (${Math.round(amr.battery)}%), redirigido automáticamente a carga.`
+                                    : `WCS: ${amr.id} finalizó entrega y se dirige a Bahía de Carga programada.`,
+                                'info'
+                            );
+                        } else {
+                            amr.state = 'RETURN_HOME';
+                            amr.waypoints = buildReturnHomeWaypoints(amr);
+                        }
+                        fleetChanged = true;
+                    } else if (amr.state === 'RETURN_HOME') {
+                        amr.state = 'IDLE';
+                        amr.heading = 0;
+                        const slotLabel = amr.assignedSlot ? amr.assignedSlot.id : 'DISPONIBLE';
+                        logEvent(`WCS: ${amr.id} estacionado en ${slotLabel} (Zona Disponible).`, 'info');
+                        fleetChanged = true;
+                        updateGuideBanner();
+                    } else if (amr.state === 'TO_CHARGE') {
+                        amr.state = 'CHARGING';
+                        amr.heading = 0;
+                        logEvent(`WCS: ${amr.id} acoplado a cargador rápido (${amr.chargeSlot.id}).`, 'info');
+                        fleetChanged = true;
+                    }
+                });
+
+                // Actualizar partículas
+                for (let i = state.particles.length - 1; i >= 0; i--) {
+                    const p = state.particles[i];
+                    p.nx += p.vx * dt;
+                    p.ny += p.vy * dt;
+                    p.life -= dt;
+                    if (p.life <= 0) state.particles.splice(i, 1);
+                }
+
+                // Actualizar telemetría de botones, seguridad y KPIs
+                updateSafetyUI();
+                updateFleetUI();
+                if (fleetChanged || Math.floor(state.secondsElapsed * 2) !== Math.floor((state.secondsElapsed - simDt) * 2)) {
+                    updateKPIs();
+                }
+            }
+
+            // Dibujar flecha direccional en el Canvas
+            function drawFlowArrow(x, y, angle, color, size = 1) {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(angle);
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.moveTo(6.5 * size, 0);
+                ctx.lineTo(-4.5 * size, -4 * size);
+                ctx.lineTo(-4.5 * size, 4 * size);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+
+            // Dibujar camión estilizado para muelles Inbound / Outbound
+            function drawTruckIcon(x, y, w, h, label, accentColor, sublabel = '') {
+                ctx.save();
+                ctx.fillStyle = '#1e293b';
+                ctx.strokeStyle = accentColor;
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.roundRect(x, y, w, h, 6);
+                ctx.fill();
+                ctx.stroke();
+
+                // Franja superior de muelle
+                ctx.fillStyle = accentColor;
+                ctx.globalAlpha = 0.18;
+                ctx.fillRect(x + 2, y + 2, w - 4, 14);
+                ctx.globalAlpha = 1;
+
+                ctx.fillStyle = accentColor;
+                ctx.font = '700 9.5px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(label, x + w / 2, y + (sublabel ? h * 0.48 : h * 0.56));
+
+                if (sublabel) {
+                    ctx.fillStyle = '#cbd5e1';
+                    ctx.font = '600 8.5px Inter, sans-serif';
+                    ctx.fillText(sublabel, x + w / 2, y + h * 0.74);
+                }
+                ctx.restore();
+            }
+
+            // Dibujar almacén automático AS/RS con 24 celdas y transelevador animado
+            function drawASRS(W, H) {
+                const x = W * 0.38;
+                const y = H * 0.09;
+                const w = W * 0.30;
+                const h = H * 0.15;
+
+                ctx.save();
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+                ctx.strokeStyle = '#22d3ee';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.roundRect(x, y, w, h, 8);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = '#67e8f9';
+                ctx.font = '700 9.5px Inter, sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText('ALMACÉN AUTOMÁTICO AS/RS', x + 10, y + 13);
+
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '700 8.5px Inter, sans-serif';
+                ctx.textAlign = 'right';
+                ctx.fillText(`${state.stockCount}/${state.maxStock}`, x + w - 10, y + 13);
+
+                const cols = 8;
+                const rows = 3;
+                const padX = 10;
+                const padY = 19;
+                const availW = w - padX * 2;
+                const availH = h - padY - 7;
+                const cellW = availW / cols;
+                const cellH = availH / rows;
+
+                for (let r = 0; r < rows; r++) {
+                    for (let c = 0; c < cols; c++) {
+                        const idx = r * cols + c;
+                        const occupied = idx < state.stockCount;
+                        const cx = x + padX + c * cellW;
+                        const cy = y + padY + r * cellH;
+
+                        ctx.fillStyle = occupied ? 'rgba(34, 211, 238, 0.55)' : 'rgba(30, 41, 59, 0.75)';
+                        ctx.strokeStyle = occupied ? '#67e8f9' : '#475569';
+                        ctx.lineWidth = 1;
+                        ctx.fillRect(cx + 1.5, cy + 1.5, cellW - 3, cellH - 3);
+                        ctx.strokeRect(cx + 1.5, cy + 1.5, cellW - 3, cellH - 3);
+                    }
+                }
+
+                // Transelevador vertical animado
+                const cranePx = Math.max(x + padX, Math.min(x + w - padX, state.asrsCraneX * W));
+                ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(cranePx, y + padY);
+                ctx.lineTo(cranePx, y + h - 4);
+                ctx.stroke();
+
+                // Puerto de transferencia de Tote en el borde inferior
+                const portX = W * LAYOUT.asrsDock.x;
+                ctx.fillStyle = '#0891b2';
+                ctx.fillRect(portX - 14, y + h - 2, 28, 6);
+                ctx.restore();
+            }
+
+            // Dibujar sistema de cintas transportadoras (Principal + Cross-Dock elevado sin cruces con AMRs)
+            function drawConveyorSystem(W, H) {
+                const startX = W * LAYOUT.conveyorStartX;
+                const endX = W * LAYOUT.conveyorEndX;
+                const convY = H * LAYOUT.conveyorY;
+                const beltH = 16;
+
+                ctx.save();
+
+                // Soportes estructurales de la cinta principal
+                ctx.strokeStyle = '#1e293b';
+                ctx.lineWidth = 3;
+                const numSupports = 5;
+                for (let i = 0; i < numSupports; i++) {
+                    const sx = startX + ((endX - startX) * i) / (numSupports - 1);
+                    ctx.beginPath();
+                    ctx.moveTo(sx, convY + beltH / 2);
+                    ctx.lineTo(sx, convY + beltH / 2 + 8);
+                    ctx.stroke();
+                    ctx.fillStyle = '#334155';
+                    ctx.fillRect(sx - 4, convY + beltH / 2 + 7, 8, 3);
+                }
+
+                // Banda transportadora principal (Inbound -> AS/RS)
+                ctx.fillStyle = state.jammed ? 'rgba(239, 68, 68, 0.35)' : '#1e293b';
+                ctx.strokeStyle = state.jammed ? '#ef4444' : '#475569';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.roundRect(startX, convY - beltH / 2, endX - startX, beltH, 5);
+                ctx.fill();
+                ctx.stroke();
+
+                // Rodillos animados sobre cinta principal
+                const rollerSpacing = 14;
+                const shift = state.jammed ? 0 : ((state.flowPhase * 12) % rollerSpacing);
+                ctx.strokeStyle = state.jammed ? '#fca5a5' : '#64748b';
+                ctx.lineWidth = 1.5;
+                for (let rx = startX + 6 + shift; rx < endX - 6; rx += rollerSpacing) {
+                    ctx.beginPath();
+                    ctx.moveTo(rx, convY - beltH / 2 + 2);
+                    ctx.lineTo(rx, convY + beltH / 2 - 2);
+                    ctx.stroke();
+                }
+
+                // Guías laterales
+                ctx.strokeStyle = state.jammed ? '#f87171' : '#38bdf8';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(startX, convY - beltH / 2 - 2);
+                ctx.lineTo(endX, convY - beltH / 2 - 2);
+                ctx.moveTo(startX, convY + beltH / 2 + 2);
+                ctx.lineTo(endX, convY + beltH / 2 + 2);
+                ctx.stroke();
+
+                // Cinta elevada Cross-Docking (ramal desde el desviador óptico sobre el AS/RS directo al Cobot)
+                const divX = W * LAYOUT.diverterX;
+                const xdY = H * LAYOUT.crossDockTopY;
+                const xdEndX = W * LAYOUT.crossDockDropX;
+                const xdEndY = H * LAYOUT.crossDockEndY;
+
+                ctx.strokeStyle = state.jammed ? 'rgba(239, 68, 68, 0.55)' : '#581c87';
+                ctx.lineWidth = 10;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.beginPath();
+                ctx.moveTo(divX, convY);
+                ctx.lineTo(divX, xdY);
+                ctx.lineTo(xdEndX, xdY);
+                ctx.lineTo(xdEndX, xdEndY);
+                ctx.stroke();
+
+                // Guía central animada de la cinta Cross-Docking
+                ctx.strokeStyle = state.jammed ? '#fca5a5' : '#e879f9';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([6, 6]);
+                ctx.lineDashOffset = state.jammed ? 0 : -(state.flowPhase * 14);
+                ctx.beginPath();
+                ctx.moveTo(divX, convY);
+                ctx.lineTo(divX, xdY);
+                ctx.lineTo(xdEndX, xdY);
+                ctx.lineTo(xdEndX, xdEndY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.lineDashOffset = 0;
+
+                // Desviador óptico en el punto de bifurcación
+                ctx.fillStyle = state.jammed ? '#ef4444' : '#f59e0b';
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.arc(divX, convY, 4.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // Flechas direccionales en las cintas
+                if (!state.jammed) {
+                    drawFlowArrow(W * 0.18, convY, 0, '#38bdf8', 0.85);
+                    drawFlowArrow(W * 0.31, convY, 0, '#38bdf8', 0.85);
+                    drawFlowArrow(W * 0.55, xdY, 0, '#e879f9', 0.85);
+                    drawFlowArrow(xdEndX, H * 0.21, Math.PI / 2, '#e879f9', 0.85);
+                }
+
+                // Etiqueta de la cinta elevada Cross-Dock
+                ctx.fillStyle = '#f0abfc';
+                ctx.font = '700 7.5px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('CONVEYOR CROSS-DOCK EXPRESS (ELEVADO)', W * 0.555, xdY - 8);
+
+                ctx.restore();
+            }
+
+            // Dibujar circuito AMR, corredores unidireccionales Drive-Through y semáforos WCS
+            function drawAMRFloorLayout(W, H) {
+                ctx.save();
+
+                // Anillo principal antihorario AMR
+                ctx.strokeStyle = 'rgba(16, 185, 129, 0.28)';
+                ctx.setLineDash([8, 7]);
+                ctx.lineWidth = 2;
+                ctx.strokeRect(
+                    W * LAYOUT.ringLeftX,
+                    H * LAYOUT.ringTopY,
+                    W * (LAYOUT.ringRightX - LAYOUT.ringLeftX),
+                    H * (LAYOUT.ringBottomY - LAYOUT.ringTopY)
+                );
+
+                // Carril superior Oeste extendido hasta Corredor de Ingreso Oeste (serviceInX ↓)
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
+                ctx.beginPath();
+                ctx.moveTo(W * LAYOUT.ringLeftX, H * LAYOUT.ringTopY);
+                ctx.lineTo(W * LAYOUT.serviceInX, H * LAYOUT.ringTopY);
+                ctx.lineTo(W * LAYOUT.serviceInX, H * CHARGE_SLOTS[1].y);
+                ctx.stroke();
+
+                // Corredor de Salida Este (serviceOutX ↑) desde Bahía de Carga y Zona Disponible hasta ringTopY
+                ctx.strokeStyle = 'rgba(16, 185, 129, 0.34)';
+                ctx.beginPath();
+                ctx.moveTo(W * LAYOUT.serviceOutX, H * CHARGE_SLOTS[1].y);
+                ctx.lineTo(W * LAYOUT.serviceOutX, H * LAYOUT.ringTopY);
+                ctx.stroke();
+
+                // Carril de lanzamiento desde serviceOutX hacia dársena AS/RS (launchY →)
+                ctx.strokeStyle = 'rgba(16, 185, 129, 0.28)';
+                ctx.beginPath();
+                ctx.moveTo(W * LAYOUT.serviceOutX, H * LAYOUT.launchY);
+                ctx.lineTo(W * LAYOUT.asrsDock.x, H * LAYOUT.launchY);
+                ctx.lineTo(W * LAYOUT.asrsDock.x, H * LAYOUT.asrsDock.y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                // Flechas direccionales claras (100% unidireccional)
+                drawFlowArrow(W * LAYOUT.serviceInX, H * 0.51, Math.PI / 2, '#38bdf8', 0.85);   // Ingreso Servicio ↓
+                drawFlowArrow(W * LAYOUT.serviceInX, H * 0.80, Math.PI / 2, '#38bdf8', 0.85);   // Ingreso Carga ↓
+                drawFlowArrow(W * LAYOUT.serviceOutX, H * 0.80, -Math.PI / 2, '#34d399', 0.85); // Salida Carga ↑
+                drawFlowArrow(W * LAYOUT.serviceOutX, H * 0.51, -Math.PI / 2, '#34d399', 0.85); // Salida Servicio ↑
+                drawFlowArrow(W * 0.135, H * LAYOUT.ringTopY, Math.PI, '#38bdf8', 0.85);        // Retorno superior Oeste ←
+                drawFlowArrow(W * 0.41, H * LAYOUT.launchY, 0, '#34d399', 0.85);                // Lanzamiento hacia AS/RS →
+                drawFlowArrow(W * LAYOUT.asrsDock.x, H * 0.415, -Math.PI / 2, '#34d399', 0.85); // Subida a dársena AS/RS ↑
+                drawFlowArrow(W * 0.625, H * LAYOUT.ringTopY, Math.PI, '#38bdf8', 0.85);        // Retorno Cobot Oeste ←
+                drawFlowArrow(W * 0.415, H * LAYOUT.ringTopY, Math.PI, '#34d399', 0.85);        // Salida AS/RS Oeste ←
+                drawFlowArrow(W * LAYOUT.ringLeftX, H * 0.58, Math.PI / 2, '#34d399', 0.85);    // Bajada a Picking ↓
+                drawFlowArrow(W * 0.47, H * LAYOUT.ringBottomY, 0, '#34d399', 0.85);            // Avance a PTL →
+                drawFlowArrow(W * LAYOUT.ringRightX, H * 0.61, -Math.PI / 2, '#34d399', 0.85);  // Subida a Cobot ↑
+
+                // Dársena rebajada AS/RS
+                ctx.strokeStyle = 'rgba(34, 211, 238, 0.5)';
+                ctx.setLineDash([3, 3]);
+                ctx.strokeRect(W * 0.495, H * 0.258, W * 0.07, H * 0.065);
+                ctx.fillStyle = 'rgba(103, 232, 249, 0.82)';
+                ctx.font = '700 7px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('DÁRSENA AS/RS', W * 0.53, H * 0.335);
+
+                // Bahía Espera AS/RS (dentro del anillo, despejada)
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+                ctx.strokeRect(W * 0.365, H * 0.525, W * 0.13, H * 0.095);
+                ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+                ctx.fillText('ESPERA AS/RS', W * 0.43, H * 0.635);
+
+                // Bahía Espera PTL (fuera del carril inferior, despejada)
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+                ctx.strokeRect(W * 0.33, H * 0.775, W * 0.13, H * 0.125);
+                ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+                ctx.fillText('BAHÍA ESPERA PTL', W * 0.395, H * 0.922);
+
+                // Zona Disponible Drive-Through (Entrada Oeste ↓ -> Plaza -> Salida Este ↑)
+                ctx.strokeStyle = 'rgba(16, 185, 129, 0.65)';
+                ctx.lineWidth = 1.4;
+                ctx.strokeRect(W * 0.08, H * 0.405, W * 0.11, H * 0.22);
+                ctx.fillStyle = 'rgba(52, 211, 153, 0.92)';
+                ctx.font = '700 8px Inter, sans-serif';
+                ctx.fillText('ZONA DISPONIBLE', W * 0.135, H * 0.397);
+
+                ctx.setLineDash([2, 2]);
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+                HOME_SLOTS.forEach(slot => {
+                    ctx.strokeRect(W * (slot.x - 0.045), H * (slot.y - 0.04), W * 0.09, H * 0.08);
+                    ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+                    ctx.font = '700 7px Inter, sans-serif';
+                    ctx.fillText(slot.id, W * slot.x, H * (slot.y + 0.005));
+                    // Pequeñas guías de paso directo (→)
+                    drawFlowArrow(W * 0.072, H * slot.y, 0, 'rgba(56, 189, 248, 0.65)', 0.55);
+                    drawFlowArrow(W * 0.198, H * slot.y, 0, 'rgba(52, 211, 153, 0.65)', 0.55);
+                });
+
+                // Bahía de Carga AMR Drive-Through (2 cargadores independientes apilados)
+                ctx.setLineDash([4, 4]);
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+                ctx.strokeStyle = 'rgba(14, 165, 233, 0.6)';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.roundRect(W * 0.08, H * 0.685, W * 0.11, H * 0.24, 7);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#38bdf8';
+                ctx.font = '700 8px Inter, sans-serif';
+                ctx.fillText('⚡ CARGA AMR', W * 0.135, H * 0.677);
+
+                ctx.setLineDash([2, 2]);
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+                CHARGE_SLOTS.forEach(slot => {
+                    ctx.strokeRect(W * (slot.x - 0.045), H * (slot.y - 0.04), W * 0.09, H * 0.08);
+                    ctx.fillStyle = 'rgba(125, 211, 252, 0.75)';
+                    ctx.font = '700 7px Inter, sans-serif';
+                    ctx.fillText(slot.id, W * slot.x, H * (slot.y + 0.005));
+                    drawFlowArrow(W * 0.072, H * slot.y, 0, 'rgba(56, 189, 248, 0.65)', 0.55);
+                    drawFlowArrow(W * 0.198, H * slot.y, 0, 'rgba(52, 211, 153, 0.65)', 0.55);
+                });
+
+                // Semáforos visuales WCS en las 3 intersecciones controladas
+                ctx.setLineDash([]);
+                state.intersections.forEach(inter => {
+                    const ix = inter.x * W;
+                    const iy = inter.y * H;
+                    const locked = Boolean(inter.ownerId);
+
+                    // Zona de exclusión del cruce
+                    ctx.save();
+                    ctx.strokeStyle = locked ? 'rgba(251, 191, 36, 0.7)' : 'rgba(16, 185, 129, 0.28)';
+                    ctx.fillStyle = locked ? 'rgba(245, 158, 11, 0.12)' : 'rgba(16, 185, 129, 0.04)';
+                    ctx.lineWidth = locked ? 1.6 : 1;
+                    ctx.setLineDash([3, 3]);
+                    ctx.beginPath();
+                    ctx.arc(ix, iy, 16, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+
+                    // Luz de semáforo WCS (verde = libre, rojo = ocupado)
+                    ctx.fillStyle = '#0f172a';
+                    ctx.strokeStyle = '#64748b';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.roundRect(ix + 10, iy - 16, 12, 12, 3);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    ctx.fillStyle = locked ? '#ef4444' : '#22c55e';
+                    ctx.beginPath();
+                    ctx.arc(ix + 16, iy - 10, 3.5, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    if (locked) {
+                        ctx.fillStyle = '#fde047';
+                        ctx.font = '700 6.5px Inter, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText(inter.ownerId, ix, iy - 19);
+                    }
+                    ctx.restore();
+                });
+
+                // Etiqueta técnica del circuito AMR
+                ctx.fillStyle = 'rgba(148, 163, 184, 0.42)';
+                ctx.font = '700 8.5px Inter, sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText('CIRCUITO UNIDIRECCIONAL AMR (CONTROL ANTICOLISIÓN WCS)', W * 0.315, H * 0.36);
+
+                ctx.restore();
+            }
+
+            // Dibujar estación interactiva Pick-to-Light
+            function drawPickToLight(W, H) {
+                const ptlX = W * 0.485;
+                const ptlY = H * 0.775;
+                const ptlW = W * 0.22;
+                const ptlH = H * 0.165;
+                const ptlActive = Boolean(state.waitingPickAMR);
+
+                ctx.save();
+                ctx.fillStyle = ptlActive ? 'rgba(120, 53, 15, 0.58)' : 'rgba(15, 23, 42, 0.94)';
+                ctx.strokeStyle = ptlActive ? '#fbbf24' : '#475569';
+                ctx.lineWidth = ptlActive ? 2.4 : 1.5;
+                ctx.beginPath();
+                ctx.roundRect(ptlX, ptlY, ptlW, ptlH, 8);
+                ctx.fill();
+                ctx.stroke();
+
+                // Baliza luminosa superior
+                const bulbX = ptlX + ptlW - 14;
+                const bulbY = ptlY + 13;
+                ctx.fillStyle = ptlActive ? '#fbbf24' : '#334155';
+                ctx.beginPath();
+                ctx.arc(bulbX, bulbY, ptlActive ? 5.5 : 4, 0, Math.PI * 2);
+                ctx.fill();
+                if (ptlActive) {
+                    ctx.strokeStyle = 'rgba(251, 191, 36, 0.5)';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(bulbX, bulbY, 9 + Math.sin(state.flowPhase * 4) * 2, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                ctx.fillStyle = ptlActive ? '#fde047' : '#cbd5e1';
+                ctx.font = '700 9.5px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('ESTACIÓN PICK-TO-LIGHT', ptlX + ptlW / 2 - 4, ptlY + 17);
+
+                if (ptlActive) {
+                    const task = state.waitingPickAMR.pickTask;
+                    ctx.fillStyle = '#fef08a';
+                    ctx.font = '700 9px Inter, sans-serif';
+                    ctx.fillText(`${task.bin} • ${task.sku}`, ptlX + ptlW / 2, ptlY + ptlH * 0.54);
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.font = '800 9.5px Inter, sans-serif';
+                    ctx.fillText(`EXTRAER ${task.qty} UNID. • CONFIRMAR LUZ`, ptlX + ptlW / 2, ptlY + ptlH * 0.78);
+                } else {
+                    ctx.fillStyle = '#64748b';
+                    ctx.font = '500 8.5px Inter, sans-serif';
+                    ctx.fillText('Esperando llegada de AMR...', ptlX + ptlW / 2, ptlY + ptlH * 0.62);
+                }
+                ctx.restore();
+            }
+
+            // Dibujar célula Cobot Paletizador y muelle Outbound
+            function drawCobotAndOutbound(W, H) {
+                const cx = W * 0.78;
+                const cy = H * 0.34;
+                const cw = W * 0.19;
+                const ch = H * 0.31;
+                const baseX = cx + cw * 0.45;
+                const baseY = cy + ch * 0.46;
+
+                ctx.save();
+                ctx.fillStyle = state.cobotFlash > 0 ? 'rgba(49, 46, 129, 0.72)' : 'rgba(15, 23, 42, 0.94)';
+                ctx.strokeStyle = state.cobotFlash > 0 ? '#a5b4fc' : '#6366f1';
+                ctx.lineWidth = state.cobotFlash > 0 ? 2.4 : 1.6;
+                ctx.beginPath();
+                ctx.roundRect(cx, cy, cw, ch, 8);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = '#a5b4fc';
+                ctx.font = '700 9.5px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('COBOT PALETIZADOR', cx + cw / 2, cy + 16);
+
+                // Base y brazo articulado de 2 segmentos
+                ctx.fillStyle = '#4f46e5';
+                ctx.strokeStyle = '#c7d2fe';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(baseX, baseY, 11, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                const seg1 = Math.min(W, H) * 0.055;
+                const seg2 = Math.min(W, H) * 0.045;
+                const elbowX = baseX + Math.cos(state.cobotAngle - Math.PI / 2) * seg1;
+                const elbowY = baseY + Math.sin(state.cobotAngle - Math.PI / 2) * seg1;
+                const tipX = elbowX + Math.cos(state.cobotAngle * 1.4 - Math.PI / 2) * seg2;
+                const tipY = elbowY + Math.sin(state.cobotAngle * 1.4 - Math.PI / 2) * seg2;
+
+                ctx.strokeStyle = '#c7d2fe';
+                ctx.lineWidth = 5;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(baseX, baseY);
+                ctx.lineTo(elbowX, elbowY);
+                ctx.lineTo(tipX, tipY);
+                ctx.stroke();
+
+                ctx.fillStyle = '#818cf8';
+                ctx.beginPath();
+                ctx.arc(elbowX, elbowY, 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#38bdf8';
+                ctx.beginPath();
+                ctx.arc(tipX, tipY, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Pallet visual con hasta 3 cajas consolidadas
+                const palW = cw * 0.68;
+                const palH = 18;
+                const palX = cx + (cw - palW) / 2;
+                const palY = cy + ch - 36;
+                ctx.fillStyle = '#78350f';
+                ctx.strokeStyle = '#d97706';
+                ctx.lineWidth = 1.2;
+                ctx.fillRect(palX, palY + palH - 5, palW, 5);
+                ctx.strokeRect(palX, palY + palH - 5, palW, 5);
+
+                const slotW = (palW - 12) / 3;
+                for (let i = 0; i < 3; i++) {
+                    const bx = palX + 3 + i * (slotW + 3);
+                    const by = palY;
+                    if (i < state.cobotBoxes) {
+                        ctx.fillStyle = '#6366f1';
+                        ctx.strokeStyle = '#c7d2fe';
+                        ctx.fillRect(bx, by, slotW, palH - 6);
+                        ctx.strokeRect(bx, by, slotW, palH - 6);
+                    } else {
+                        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+                        ctx.setLineDash([2, 2]);
+                        ctx.strokeRect(bx, by, slotW, palH - 6);
+                        ctx.setLineDash([]);
+                    }
+                }
+
+                ctx.fillStyle = '#e2e8f0';
+                ctx.font = '700 8.5px Inter, sans-serif';
+                ctx.fillText(`Pallet actual: ${state.cobotBoxes}/3 cajas`, cx + cw / 2, cy + ch - 7);
+                ctx.restore();
+
+                // Flecha de despacho Cobot -> Outbound
+                drawFlowArrow(W * 0.875, H * 0.695, Math.PI / 2, '#818cf8', 1.0);
+
+                // Muelle Outbound
+                drawTruckIcon(
+                    W * 0.78,
+                    H * 0.74,
+                    W * 0.19,
+                    H * 0.18,
+                    'OUTBOUND',
+                    '#6366f1',
+                    `${state.palletsCompleted} pallet${state.palletsCompleted === 1 ? '' : 's'} despachados`
+                );
+            }
+
+            // Dibujar un robot AMR, su ruta activa, sensor LiDAR, batería y estado
+            function drawAMR(amr, W, H) {
+                const ax = amr.x * W;
+                const ay = amr.y * H;
+
+                ctx.save();
+
+                // Ruta activa punteada del robot hacia su destino
+                if (amr.waypoints && amr.waypoints.length > 0 && !['IDLE', 'CHARGING', 'WAITING_PICK'].includes(amr.state)) {
+                    ctx.save();
+                    ctx.strokeStyle = amr.routeColor;
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([5, 5]);
+                    ctx.beginPath();
+                    ctx.moveTo(ax, ay);
+                    amr.waypoints.forEach(wp => {
+                        ctx.lineTo(wp.x * W, wp.y * H);
+                    });
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+
+                    const dest = amr.waypoints[amr.waypoints.length - 1];
+                    ctx.fillStyle = amr.routeColor;
+                    ctx.beginPath();
+                    ctx.arc(dest.x * W, dest.y * H, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                // Cono de escaneo LiDAR y escudo de frenado de seguridad cuando está en movimiento o detenido por anticolisión
+                if (!['IDLE', 'CHARGING', 'WAITING_PICK', 'LOADING_ASRS'].includes(amr.state)) {
+                    ctx.save();
+                    ctx.translate(ax, ay);
+                    ctx.rotate(amr.heading);
+                    ctx.fillStyle = amr.yielded ? 'rgba(239, 68, 68, 0.34)' : 'rgba(56, 189, 248, 0.13)';
+                    ctx.beginPath();
+                    ctx.moveTo(10, 0);
+                    ctx.arc(10, 0, amr.yielded ? 29 : 25, -0.5, 0.5);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    if (amr.yielded) {
+                        ctx.strokeStyle = amr.stopReason === 'SEMAPHORE' ? '#fbbf24' : '#ef4444';
+                        ctx.lineWidth = 2.2;
+                        ctx.beginPath();
+                        ctx.arc(6, 0, 24, -0.75, 0.75);
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+                }
+
+                // Chasis del robot AMR
+                const bodyW = 32;
+                const bodyH = 22;
+                ctx.fillStyle = amr.yielded
+                    ? (amr.stopReason === 'SEMAPHORE' ? '#d97706' : '#dc2626')
+                    : (amr.state === 'CHARGING' ? '#0ea5e9' : (amr.battery < 15 ? '#e11d48' : amr.color));
+                ctx.strokeStyle = amr.yielded ? '#fef08a' : '#ffffff';
+                ctx.lineWidth = amr.yielded ? 2 : 1.5;
+                ctx.beginPath();
+                ctx.roundRect(ax - bodyW / 2, ay - bodyH / 2, bodyW, bodyH, 6);
+                ctx.fill();
+                ctx.stroke();
+
+                // Indicador direccional frontal (faros LED)
+                const fx = ax + Math.cos(amr.heading) * 14;
+                const fy = ay + Math.sin(amr.heading) * 9;
+                ctx.fillStyle = '#fef08a';
+                ctx.beginPath();
+                ctx.arc(fx, fy, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Contenedor (Tote) encima del AMR si transporta carga
+                if (amr.hasCargo) {
+                    ctx.fillStyle = '#2563eb';
+                    ctx.strokeStyle = '#93c5fd';
+                    ctx.lineWidth = 1.2;
+                    ctx.fillRect(ax - 8.5, ay - 8.5, 17, 17);
+                    ctx.strokeRect(ax - 8.5, ay - 8.5, 17, 17);
+                }
+
+                // Mini barra de batería integrada
+                const barW = 28;
+                const barX = ax - barW / 2;
+                const barY = ay - bodyH / 2 - 5;
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(barX, barY, barW, 3.5);
+                ctx.fillStyle = amr.battery < 20 ? '#f43f5e' : (amr.battery < 50 ? '#fbbf24' : '#34d399');
+                ctx.fillRect(barX, barY, barW * (amr.battery / 100), 3.5);
+
+                // Etiqueta de ID y batería
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = '700 8.5px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${amr.id} (${Math.round(amr.battery)}%)`, ax, ay - bodyH / 2 - 9);
+
+                // Etiqueta de estado/misión debajo del robot
+                const missionMap = {
+                    IDLE: amr.assignedSlot ? `Libre (${amr.assignedSlot.id})` : 'Disponible',
+                    QUEUED_ASRS: 'Espera AS/RS',
+                    TO_ASRS: 'Hacia AS/RS',
+                    LOADING_ASRS: 'Cargando Tote...',
+                    TO_PTL: 'A Pick-to-Light',
+                    QUEUED_PTL: 'En Bahía PTL',
+                    WAITING_PICK: '¡Confirmar Luz!',
+                    TO_COBOT: 'Hacia Cobot',
+                    RETURN_HOME: 'Retorno Base',
+                    TO_CHARGE: `A ${amr.chargeSlot ? amr.chargeSlot.id : 'Carga'}`,
+                    CHARGING: `Cargando (${amr.chargeSlot ? amr.chargeSlot.id : '⚡'})`
+                };
+                const yieldLabel = amr.stopReason === 'SEMAPHORE' ? '🛑 Semáforo WCS' : '🛑 Freno LiDAR';
+                const label = amr.yielded ? yieldLabel : (missionMap[amr.state] || amr.state);
+                ctx.fillStyle = amr.state === 'WAITING_PICK'
+                    ? '#fde047'
+                    : (amr.yielded ? (amr.stopReason === 'SEMAPHORE' ? '#fbbf24' : '#fca5a5') : '#cbd5e1');
+                ctx.font = '700 8px Inter, sans-serif';
+                ctx.fillText(label, ax, ay + bodyH / 2 + 11);
+
+                ctx.restore();
+            }
+
+            // Renderizar cuadro completo de la planta logística
+            function draw() {
+                const W = state.viewWidth;
+                const H = state.viewHeight;
+                if (W === 0 || H === 0) return;
+
+                ctx.clearRect(0, 0, W, H);
+
+                // Fondo de planta con grilla técnica
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, W, H);
+
+                ctx.strokeStyle = 'rgba(51, 65, 85, 0.22)';
+                ctx.lineWidth = 1;
+                const gridSize = 32;
+                for (let gx = 0; gx <= W; gx += gridSize) {
+                    ctx.beginPath();
+                    ctx.moveTo(gx, 0);
+                    ctx.lineTo(gx, H);
+                    ctx.stroke();
+                }
+                for (let gy = 0; gy <= H; gy += gridSize) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, gy);
+                    ctx.lineTo(W, gy);
+                    ctx.stroke();
+                }
+
+                // 1. Piso AMR y bahías
+                drawAMRFloorLayout(W, H);
+
+                // 2. Sistema de cintas transportadoras (Principal + Cross-Dock elevado)
+                drawConveyorSystem(W, H);
+
+                // 3. Muelle Inbound
+                drawTruckIcon(W * 0.02, H * 0.095, W * 0.10, H * 0.14, 'INBOUND', '#22d3ee', 'Muelle 01');
+
+                // 4. Almacén Automático AS/RS
+                drawASRS(W, H);
+
+                // 5. Estación Pick-to-Light
+                drawPickToLight(W, H);
+
+                // 6. Cobot Paletizador y Muelle Outbound
+                drawCobotAndOutbound(W, H);
+
+                // 7. Cajas en movimiento sobre cintas
+                state.boxes.forEach(box => {
+                    const bx = box.x * W;
+                    const by = box.y * H;
+                    ctx.save();
+                    ctx.fillStyle = box.type === 'CROSSDOCK' ? '#d946ef' : '#06b6d4';
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 1.2;
+                    ctx.beginPath();
+                    ctx.roundRect(bx - 10, by - 10, 20, 20, 3);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = '700 7.5px Inter, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(box.type === 'CROSSDOCK' ? 'XD' : 'STK', bx, by + 3);
+                    ctx.restore();
+                });
+
+                // 8. Flota AMR
+                state.amrs.forEach(amr => drawAMR(amr, W, H));
+
+                // 9. Partículas de feedback
+                state.particles.forEach(p => {
+                    ctx.save();
+                    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+                    ctx.fillStyle = p.color;
+                    ctx.beginPath();
+                    ctx.arc(p.nx * W, p.ny * H, 3.2, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                });
+
+                // 10. Overlay de Pausa (con peso tipográfico válido '800')
+                if (state.paused) {
+                    ctx.save();
+                    ctx.fillStyle = 'rgba(2, 6, 23, 0.62)';
+                    ctx.fillRect(0, 0, W, H);
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.font = '800 22px Inter, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('SIMULACIÓN EN PAUSA', W / 2, H / 2);
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.font = '500 12px Inter, sans-serif';
+                    ctx.fillText('Presione "Reanudar" para continuar el turno operativo', W / 2, H / 2 + 24);
+                    ctx.restore();
+                }
+            }
+
+            // Bucle principal basado en timestamp real (delta-time estable en 60/120/144Hz)
+            let lastFrameTime = 0;
+            function loop(timestamp) {
+                try {
+                    if (!lastFrameTime) lastFrameTime = timestamp;
+                    const dt = Math.min(0.05, Math.max(0, (timestamp - lastFrameTime) / 1000));
+                    lastFrameTime = timestamp;
+
+                    update(dt);
+                    draw();
+                } catch (err) {
+                    console.error('Error en el ciclo del Canvas:', err);
+                }
+                requestAnimationFrame(loop);
+            }
+
+            // Ajustar resolución interna con soporte HiDPI / Retina
+            function resizeCanvas() {
+                const parent = canvas.parentElement;
+                if (!parent) return;
+                const rect = parent.getBoundingClientRect();
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const cssW = Math.max(460, Math.floor(rect.width) || 800);
+                const cssH = Math.max(440, Math.floor(rect.height) || 520);
+
+                state.viewWidth = cssW;
+                state.viewHeight = cssH;
+
+                canvas.width = Math.floor(cssW * dpr);
+                canvas.height = Math.floor(cssH * dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                draw();
+            }
+
+            // Posicionar tooltip dentro de los límites visibles del contenedor
+            function showTooltip(title, body, mx, my, rect) {
+                tooltipTitle.textContent = title;
+                tooltipBody.textContent = body;
+                tooltip.classList.remove('hidden');
+
+                const tipW = tooltip.offsetWidth || 220;
+                const tipH = tooltip.offsetHeight || 72;
+                const left = Math.max(8, Math.min(rect.width - tipW - 8, mx + 14));
+                const top = Math.max(8, Math.min(rect.height - tipH - 8, my + 14));
+
+                tooltip.style.left = `${left}px`;
+                tooltip.style.top = `${top}px`;
+            }
+
+            // Tooltips interactivos al pasar el cursor sobre el Canvas
+            canvas.addEventListener('mousemove', (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const my = e.clientY - rect.top;
+                const nx = mx / rect.width;
+                const ny = my / rect.height;
+
+                const hoveredAMR = state.amrs.find(a => Math.hypot(a.x - nx, a.y - ny) < 0.055);
+                if (hoveredAMR) {
+                    const pendingTxt = hoveredAMR.chargePending ? ' • Carga programada' : '';
+                    const stopTxt = hoveredAMR.yielded
+                        ? ` • DETENIDO (${hoveredAMR.stopReason === 'SEMAPHORE' ? 'Semáforo ' + hoveredAMR.stopDetail : 'LiDAR ante ' + hoveredAMR.stopDetail})`
+                        : '';
+                    showTooltip(
+                        `${hoveredAMR.id} • Batería ${Math.round(hoveredAMR.battery)}%`,
+                        `Estado: ${hoveredAMR.state}${hoveredAMR.cargoId ? ' | Pedido: ' + hoveredAMR.cargoId : ''}${pendingTxt}${stopTxt}. Navegación unidireccional con anticolisión WCS.`,
+                        mx, my, rect
+                    );
+                    return;
+                }
+
+                const hoveredInter = state.intersections.find(i => Math.hypot(i.x - nx, i.y - ny) < 0.04);
+                if (hoveredInter) {
+                    showTooltip(
+                        `Semáforo WCS • ${hoveredInter.label} (${hoveredInter.id})`,
+                        hoveredInter.ownerId
+                            ? `Estado: OCUPADO por ${hoveredInter.ownerId}. Bloqueo exclusivo activo para impedir cruces simultáneos.`
+                            : 'Estado: LIBRE (verde). Controla el paso exclusivo de un solo AMR a la vez en esta intersección.',
+                        mx, my, rect
+                    );
+                    return;
+                }
+
+                const hoveredZone = zones.find(z => nx >= z.x && nx <= z.x + z.w && ny >= z.y && ny <= z.y + z.h);
+                if (hoveredZone) {
+                    showTooltip(hoveredZone.title, hoveredZone.desc, mx, my, rect);
+                    return;
+                }
+
+                tooltip.classList.add('hidden');
+            });
+
+            canvas.addEventListener('mouseleave', () => {
+                tooltip.classList.add('hidden');
+            });
+
+            // Listeners de botones y controles
+            document.getElementById('btnAddStock').addEventListener('click', addStockBox);
+            document.getElementById('btnAddCrossDock').addEventListener('click', addCrossDockBox);
+            document.getElementById('btnLaunchWave').addEventListener('click', launchPickingWave);
+            btnConfirmPick.addEventListener('click', confirmPickToLight);
+            btnChargeAMR1.addEventListener('click', () => sendAMRToCharge('AMR-01'));
+            btnChargeAMR2.addEventListener('click', () => sendAMRToCharge('AMR-02'));
+            btnContingency.addEventListener('click', toggleContingency);
+            document.getElementById('btnResetSim').addEventListener('click', resetSimulation);
+
+            document.getElementById('btnTogglePause').addEventListener('click', (e) => {
+                state.paused = !state.paused;
+                e.currentTarget.textContent = state.paused ? '▶ Reanudar' : '⏸ Pausar';
+            });
+
+            speedSlider.addEventListener('input', (e) => {
+                state.speed = parseFloat(e.target.value) || 1.0;
+                speedLabel.textContent = `${state.speed.toFixed(2).replace(/\.00$/, '.0')}x`;
+            });
+
+            document.getElementById('btnOpenHelp').addEventListener('click', () => {
+                helpModal.classList.remove('hidden');
+            });
+            document.getElementById('btnCloseHelp').addEventListener('click', () => {
+                helpModal.classList.add('hidden');
+            });
+            helpModal.addEventListener('click', (e) => {
+                if (e.target === helpModal) helpModal.classList.add('hidden');
+            });
+            window.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && !helpModal.classList.contains('hidden')) {
+                    helpModal.classList.add('hidden');
+                }
+            });
+
+            window.addEventListener('resize', resizeCanvas);
+
+            // Arranque inicial asegurando layout y HiDPI listos
+            initIntersections();
+            initAMRs();
+            updateContingencyUI();
+            updateSafetyUI();
+            updateFleetUI();
+            updateKPIs();
+            updateGuideBanner();
+            logEvent('Sistema SIM-LOG 4.0 listo con circuitos unidireccionales y anticolisión WCS.', 'wms');
+            resizeCanvas();
+            requestAnimationFrame((ts) => {
+                resizeCanvas();
+                lastFrameTime = ts;
+                requestAnimationFrame(loop);
+            });
+        })();
+    </script>
+</body>
+</html>
